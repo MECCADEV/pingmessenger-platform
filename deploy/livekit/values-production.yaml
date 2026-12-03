@@ -1,0 +1,39 @@
+replicaCount: 1
+image:
+  repository: livekit/livekit-server
+  tag: v1.9.7
+  pullPolicy: IfNotPresent
+fullnameOverride: livekit-media
+terminationGracePeriodSeconds: 18000
+podHostNetwork: true
+nodeSelector:
+  role: livekit
+tolerations:
+  - key: dedicated
+    operator: Equal
+    value: livekit
+    effect: NoSchedule
+livekit:
+  port: 7880
+  log_level: info
+  key_file: keys.yaml
+  rtc:
+    use_external_ip: true
+    tcp_port: 7881
+    port_range_start: 50000
+    port_range_end: 60000
+  turn:
+    enabled: false
+storeKeysInSecret:
+  enabled: true
+  existingSecret: livekit-api-keys
+loadBalancer:
+  type: disable
+  servicePort: 80
+resources:
+  requests:
+    cpu: 1000m
+    memory: 1Gi
+  limits:
+    cpu: 2000m
+    memory: 2Gi

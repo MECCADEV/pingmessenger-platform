@@ -269,6 +269,13 @@ jobs:
         run: |
           set -euo pipefail
           kubectl -n "$KUBE_NAMESPACE" get deployment "$DEPLOYMENT_NAME" >/dev/null
+          # Video calling requires the dedicated LiveKit runtime configuration
+          # created by deploy/livekit/install-production.sh. Fail before image
+          # mutation when the server/URL/keys are not provisioned.
+          kubectl -n "$KUBE_NAMESPACE" get secret pingmessenger-livekit-runtime -o json \
+            | jq -e '.data | has("LIVEKIT_URL") and has("LIVEKIT_CLIENT_URL") and has("LIVEKIT_API_KEY") and has("LIVEKIT_API_SECRET")' >/dev/null
+          kubectl -n "$KUBE_NAMESPACE" set env --from=secret/pingmessenger-livekit-runtime \
+            "deployment/$DEPLOYMENT_NAME" --containers="$CONTAINER_NAME"
           kubectl -n "$KUBE_NAMESPACE" create secret generic pingmessenger-moderator \
             --from-literal=MODERATOR_USERNAME="$MODERATOR_USERNAME" \
             --from-literal=MODERATOR_PASSWORD="$MODERATOR_PASSWORD" \
@@ -335,7 +342,7 @@ jobs:
           done
           curl --fail --silent --show-error http://127.0.0.1:18080/healthz >/dev/null
           curl --fail --silent --show-error http://127.0.0.1:18080/openapi.json >"$RUNNER_TEMP/openapi.json"
-          jq -e '.openapi and .info.version and .paths["/v1/mfa/contacts"] and .paths["/v1/account/terms"].post and .paths["/v1/openim/token/issue"].post' "$RUNNER_TEMP/openapi.json" >/dev/null
+          jq -e '.openapi and .info.version and .paths["/v1/mfa/contacts"] and .paths["/v1/account/terms"].post and .paths["/v1/openim/token/issue"].post and .paths["/v1/calls"].post and .paths["/v1/calls/{callID}/join"].post and .paths["/v1/calls/{callID}/ws"].get' "$RUNNER_TEMP/openapi.json" >/dev/null
 
           curl --fail --silent --show-error http://127.0.0.1:18080/admin >"$RUNNER_TEMP/moderator-console.html"
           grep -q 'Moderator Console' "$RUNNER_TEMP/moderator-console.html"

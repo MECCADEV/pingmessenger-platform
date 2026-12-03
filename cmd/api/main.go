@@ -11,6 +11,7 @@ import (
 	"github.com/valyala/fasthttp"
 	"google.golang.org/grpc"
 	"pingmessenger/internal/auth"
+	"pingmessenger/internal/calls"
 	"pingmessenger/internal/chainindex"
 	"pingmessenger/internal/config"
 	"pingmessenger/internal/documents"
@@ -64,6 +65,13 @@ func main() {
 	documentPolicy := documents.NewPolicy(cfg.DocumentMaxBytes, cfg.DocumentMaxCount, cfg.DocumentMaxBytes24h, cfg.DocumentRetention, cfg.DocumentAllowedMIMEs)
 	api := httpapi.NewWithDocuments(pool, openIM, email, sms, cfg.JWTSigningSecret, tokens, deviceTokenCipher, objects, documentObjects, cfg.S3PublicBaseURL, cfg.PingPayEventSecret, documentPolicy)
 	api.ConfigureOpenIMServiceToken(cfg.OpenIMServiceToken)
+	if cfg.LiveKitURL != "" {
+		media, mediaErr := calls.NewLiveKit(cfg.LiveKitURL, cfg.LiveKitAPIKey, cfg.LiveKitAPISecret, cfg.LiveKitTokenTTL)
+		if mediaErr != nil {
+			log.Fatalf("configure LiveKit: %v", mediaErr)
+		}
+		api.ConfigureLiveKit(media, cfg.LiveKitClientURL, cfg.LiveKitAPIKey, cfg.LiveKitAPISecret)
+	}
 	api.ConfigureTermsRequiredVersion(cfg.TermsRequiredVersion)
 	if err := api.ConfigureModeratorCredentials(cfg.ModeratorUsername, cfg.ModeratorPassword); err != nil {
 		log.Fatal(err)
@@ -101,6 +109,7 @@ func main() {
 	go api.RunStoryEvents(context.Background())
 	go api.RunPaymentExpiry(context.Background())
 	go api.RunDocumentCleanup(context.Background())
+	go api.RunCallPushDelivery(context.Background())
 	// Leave room for multipart headers while allowing the story/profile handlers
 	// to enforce their own 10 MiB and 5 MiB media limits with a 413 response.
 	server := &fasthttp.Server{Handler: api.Router(), Name: "pingmessenger-api", MaxRequestBodySize: int(cfg.DocumentMaxBytes + 1<<20)}

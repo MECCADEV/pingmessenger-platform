@@ -21,6 +21,11 @@ stringData:
   JWT_SIGNING_SECRET: {{ .Values.auth.jwtSigningSecret | quote }}
   DEVICE_TOKEN_ENCRYPTION_KEY: {{ .Values.auth.deviceTokenEncryptionKey | default "" | quote }}
   OPENIM_API_TOKEN: {{ .Values.auth.openIMAPIToken | quote }}
+{{- if and .Values.livekit.enabled (not (.Values.livekit.existingSecret | default "")) }}
+  LIVEKIT_API_KEY: {{ .Values.livekit.apiKey | quote }}
+  LIVEKIT_API_SECRET: {{ .Values.livekit.apiSecret | quote }}
+  LIVEKIT_KEYS: {{ printf "%s: %s" .Values.livekit.apiKey .Values.livekit.apiSecret | quote }}
+{{- end }}
 {{- if and (eq ($storageCredentials.mode | default "static") "static") (not ($storageCredentials.existingSecret | default "")) }}
 ---
 apiVersion: v1
@@ -99,6 +104,11 @@ spec:
             - {name: PINGPAY_EVENT_SECRET, value: {{ .Values.auth.pingpayEventSecret | default "" | quote }}}
             - {name: SOLANA_RPC_URL, value: {{ .Values.chain.solanaRPCURL | default "" | quote }}}
             - {name: SOLANA_RPC_TIMEOUT, value: {{ .Values.chain.solanaRPCTimeout | default "10s" | quote }}}
+            {{- if .Values.livekit.enabled }}
+            - {name: LIVEKIT_URL, value: {{ .Values.livekit.serverURL | default (printf "http://%s-livekit:7880" .Release.Name) | quote }}}
+            - {name: LIVEKIT_CLIENT_URL, value: {{ .Values.livekit.clientURL | default "ws://127.0.0.1:17880" | quote }}}
+            - {name: LIVEKIT_TOKEN_TTL, value: "10m"}
+            {{- end }}
             - {name: EMAIL_PROVIDER, value: {{ .Values.email.provider | quote }}}
             - {name: SMTP_ADDRESS, value: {{ .Values.email.smtpAddress | quote }}}
             - {name: SMTP_FROM, value: {{ .Values.email.smtpFrom | quote }}}
@@ -131,6 +141,9 @@ spec:
             {{- if (.Values.redis.existingSecret | default "") }}
             - secretRef: {name: {{ .Values.redis.existingSecret }}}
             {{- end }}
+            {{- if and .Values.livekit.enabled (.Values.livekit.existingSecret | default "") }}
+            - secretRef: {name: {{ .Values.livekit.existingSecret }}}
+            {{- end }}
           readinessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 2}
           livenessProbe: {httpGet: {path: /healthz, port: 8080}, initialDelaySeconds: 5}
 ---
@@ -141,6 +154,40 @@ metadata:
 spec:
   selector: {app: {{ .Release.Name }}-api}
   ports: [{name: http, port: {{ .Values.service.port }}, targetPort: 8080}, {name: webhook-grpc, port: 9090, targetPort: webhook-grpc}]
+{{- if .Values.livekit.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-livekit
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: {{ .Release.Name }}-livekit}}
+  template:
+    metadata: {labels: {app: {{ .Release.Name }}-livekit}}
+    spec:
+      containers:
+        - name: livekit
+          image: {{ .Values.livekit.image | quote }}
+          args: ["--dev", "--bind", "0.0.0.0"]
+          envFrom:
+            - secretRef: {name: {{ .Values.livekit.existingSecret | default (printf "%s-auth" .Release.Name) }}}
+          ports:
+            - {name: api, containerPort: 7880, protocol: TCP}
+            - {name: rtc-tcp, containerPort: 7881, protocol: TCP}
+            - {name: rtc-udp, containerPort: 50000, protocol: UDP}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-livekit
+spec:
+  selector: {app: {{ .Release.Name }}-livekit}
+  ports:
+    - {name: api, port: 7880, targetPort: api, protocol: TCP}
+    - {name: rtc-tcp, port: 7881, targetPort: rtc-tcp, protocol: TCP}
+    - {name: rtc-udp, port: 50000, targetPort: rtc-udp, protocol: UDP}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment

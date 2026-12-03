@@ -1,0 +1,47 @@
+apiVersion: pingmessenger.dev/v1
+kind: APIChangeSet
+version:
+  previous: 0.17.1
+  next: 0.18.0
+  bump: minor
+  compatibility: additive-livekit-calls
+releaseDate: 2026-12-03
+summary: Adds backend direct, group, and community audio/video calls with LiveKit, server-managed controls, and reconnectable call events.
+changes:
+- id: livekit-call-lifecycle
+  type: endpoint
+  method: GET,POST
+  path: /v1/calls, /v1/calls/{callID}, /v1/calls/{callID}/join, /v1/calls/{callID}/leave, /v1/calls/{callID}/end, /v1/calls/{callID}/participants/{userID}/remove
+  description: Adds authorized call discovery, join tokens, leave/end, and participant removal for direct chats, OpenIM groups, and communities. Calls have a server-enforced maximum of 100 participants. Any OpenIM group member may start a group call; community start permission is role-gated.
+- id: livekit-call-policy
+  type: endpoint
+  method: GET,PUT
+  path: /v1/call-policies/{contextType}/{contextID}
+  description: Adds group/community controls for message notification modes, call invitations, screen sharing, parallel video/screen-share limits, and participant removal. Call invitations default to deny_all.
+- id: livekit-call-permissions
+  type: endpoint
+  method: GET,POST
+  path: /v1/calls/{callID}/permission-requests, /v1/calls/{callID}/permission-requests/{requestID}/review
+  description: Adds participant requests and authorized moderator approval/denial for video or screen-share access when limits are reached.
+- id: livekit-call-events
+  type: endpoint
+  method: GET,POST
+  path: /v1/calls/{callID}/ws, /v1/calls/livekit/webhook
+  description: Adds authenticated versioned call-event WebSocket delivery with event-ID replay and REST snapshot recovery, plus signed idempotent LiveKit webhooks.
+- id: call-community-membership
+  type: endpoint
+  method: POST,PUT,DELETE
+  path: /v1/communities, /v1/communities/{communityID}/members, /v1/communities/{communityID}/members/{userID}
+  description: Adds platform-managed community membership and call roles for owners, admins, moderators, and members.
+- id: livekit-call-storage
+  type: schema
+  description: Migration 0036 adds durable calls, call policies, participants, permission requests, event replay, and invitation outbox state.
+- id: livekit-client-contract
+  type: behavior
+  description: Clients call the platform API for authorization and lifecycle, then join LiveKit with the returned livekit_url and short-lived token. See docs/video-calls/README.md for REST/WebSocket contract and official platform SDK links.
+verification:
+- go test ./...
+- go vet ./...
+- go test -tags=e2e ./tests/e2e -run '^$'
+- generated OpenAPI comparison
+- LiveKit production connectivity and client media test

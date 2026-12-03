@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fasthttp/router"
 	"github.com/go-playground/validator/v10"
@@ -19,10 +21,12 @@ import (
 	"github.com/valyala/fasthttp"
 	"golang.org/x/crypto/bcrypt"
 	"pingmessenger/internal/auth"
+	"pingmessenger/internal/calls"
 	"pingmessenger/internal/chainindex"
 	channelstore "pingmessenger/internal/channels"
 	"pingmessenger/internal/disappearing"
 	"pingmessenger/internal/documents"
+	"pingmessenger/internal/messages"
 	"pingmessenger/internal/notifications"
 	"pingmessenger/internal/notify"
 	"pingmessenger/internal/openapi"
@@ -61,6 +65,11 @@ type API struct {
 	documents               *documents.Repository
 	reports                 *reports.Repository
 	channels                *channelstore.Repository
+	videoCalls              *calls.Repository
+	callMedia               calls.Media
+	liveKitClientURL        string
+	liveKitAPIKey           string
+	liveKitAPISecret        string
 	documentPolicy          documents.Policy
 	storySubsMu             sync.RWMutex
 	storySubs               map[string]map[*storySubscription]struct{}
@@ -73,6 +82,68 @@ type API struct {
 // ConfigureChainIndexer attaches the optional chain observation path. The
 // platform still serves payment intents when no RPC provider is configured.
 func (a *API) ConfigureChainIndexer(indexer *chainindex.IndexerService) { a.chainIndexer = indexer }
+
+// ConfigureCallMedia attaches the server-side LiveKit adapter. Call state and
+// authorization remain available from PostgreSQL even when the media service
+// is temporarily unreachable.
+func (a *API) ConfigureCallMedia(media calls.Media) { a.callMedia = media }
+
+func (a *API) ConfigureLiveKit(media calls.Media, clientURL, apiKey, apiSecret string) {
+	a.callMedia = media
+	a.liveKitClientURL = clientURL
+	a.liveKitAPIKey = apiKey
+	a.liveKitAPISecret = apiSecret
+}
+
+// RunCallPushDelivery retries call invitation projections through OpenIM's
+// existing offline-push pipeline, which dispatches configured FCM/APNs pushes.
+func (a *API) RunCallPushDelivery(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			items, err := a.videoCalls.ClaimPushBatch(ctx, 50)
+			if err != nil {
+				log.Printf("claim call push outbox: %v", err)
+				continue
+			}
+			for _, item := range items {
+				deliveryErr := a.sendCallPush(ctx, item)
+				if finishErr := a.videoCalls.FinishPush(ctx, item.ID, deliveryErr); finishErr != nil {
+					log.Printf("finish call push outbox id=%d: %v", item.ID, finishErr)
+				}
+			}
+		}
+	}
+}
+
+func (a *API) sendCallPush(ctx context.Context, item calls.PushDelivery) error {
+	if a.openIM == nil {
+		return fmt.Errorf("OpenIM client is not configured")
+	}
+	sender, err := a.users.OpenIMUserID(ctx, item.CreatorID)
+	if err != nil || sender == "" {
+		return fmt.Errorf("resolve call creator identity: %w", err)
+	}
+	receiver := item.RecipientGroupID
+	sessionType := int32(2)
+	if item.RecipientGroupID == "" {
+		receiver, err = a.users.OpenIMUserID(ctx, item.RecipientUserID)
+		if err != nil || receiver == "" {
+			return fmt.Errorf("resolve call recipient identity: %w", err)
+		}
+		sessionType = 1
+	}
+	payload, err := json.Marshal(map[string]any{"schema": "pingmessenger.call_invite.v1", "type": "call_invite", "version": 1, "data": item.Payload})
+	if err != nil {
+		return err
+	}
+	_, err = a.openIM.SendCustomMessage(ctx, &openim.SendCustomMessageRequest{SendID: sender, RecvID: receiver, ContentType: messages.ContentTypeCustom, SessionType: sessionType, Content: map[string]any{"data": string(payload), "extension": `{"schema":"pingmessenger.call_invite.v1","render":"call_invite"}`, "description": "Incoming video call"}, OfflinePushInfo: map[string]any{"title": "Video call", "desc": "Incoming video call", "ex": string(payload)}, Ex: `{"source":"pingmessenger-platform","kind":"call_invite"}`})
+	return err
+}
 
 // ConfigureOpenIMServiceToken enables the private OpenIM notification resolver.
 func (a *API) ConfigureOpenIMServiceToken(token string) {
@@ -93,7 +164,7 @@ func New(pool *pgxpool.Pool, openIM openim.Client, email notify.EmailSender, sms
 }
 
 func NewWithDocuments(pool *pgxpool.Pool, openIM openim.Client, email notify.EmailSender, sms notify.SMSSender, otpSecret string, tokens *auth.TokenManager, deviceTokenCipher *auth.DeviceTokenCipher, objects, documentObjects storage.ObjectStore, assetBase, paymentEventSecret string, documentPolicy documents.Policy) *API {
-	return &API{db: pool, openIM: openIM, payments: payments.NewService(payments.NewRepository(pool)), disappearing: disappearing.NewService(disappearing.NewRepository(pool)), timers: timers.NewRepository(pool), users: auth.NewUserRepository(pool), email: email, sms: sms, otpSecret: otpSecret, tokens: tokens, deviceTokenCipher: deviceTokenCipher, objects: objects, documentObjects: documentObjects, assetBase: assetBase, paymentEventSecret: paymentEventSecret, termsRequiredVersion: defaultTermsRequiredVersion, stories: stories.NewRepository(pool), notificationPreferences: notifications.NewRepository(pool), documents: documents.NewRepository(pool), reports: reports.NewRepository(pool), channels: channelstore.NewRepository(pool), documentPolicy: documentPolicy, storySubs: make(map[string]map[*storySubscription]struct{}), storyURLs: make(map[string]storyURLCacheEntry), validate: validator.New(), limiter: ratelimit.NewLocal()}
+	return &API{db: pool, openIM: openIM, payments: payments.NewService(payments.NewRepository(pool)), disappearing: disappearing.NewService(disappearing.NewRepository(pool)), timers: timers.NewRepository(pool), users: auth.NewUserRepository(pool), email: email, sms: sms, otpSecret: otpSecret, tokens: tokens, deviceTokenCipher: deviceTokenCipher, objects: objects, documentObjects: documentObjects, assetBase: assetBase, paymentEventSecret: paymentEventSecret, termsRequiredVersion: defaultTermsRequiredVersion, stories: stories.NewRepository(pool), notificationPreferences: notifications.NewRepository(pool), documents: documents.NewRepository(pool), reports: reports.NewRepository(pool), channels: channelstore.NewRepository(pool), videoCalls: calls.NewRepository(pool), documentPolicy: documentPolicy, storySubs: make(map[string]map[*storySubscription]struct{}), storyURLs: make(map[string]storyURLCacheEntry), validate: validator.New(), limiter: ratelimit.NewLocal()}
 }
 
 // ConfigureRateLimiter replaces the development-local limiter with the shared
@@ -146,6 +217,7 @@ func (a *API) Router() fasthttp.RequestHandler {
 	a.registerDocumentRoutes(r)
 	a.registerChannelRoutes(r)
 	a.registerNotificationRoutes(r)
+	a.registerVideoCallRoutes(r)
 	a.registerReportRoutes(r)
 	return r.Handler
 }
