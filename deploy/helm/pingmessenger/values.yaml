@@ -70,3 +70,15 @@ chain:
 
 terms:
   requiredVersion: "2026-11-10"
+
+# Optional LiveKit dev node. A cluster-local URL is sufficient for API token
+# and room-control integration tests; expose UDP/TCP media ports separately
+# before using this chart for real client media sessions.
+livekit:
+  enabled: false
+  image: livekit/livekit-server:v1.9.7
+  apiKey: devkey
+  apiSecret: devsecret-change-for-shared-deployments
+  existingSecret: ""
+  serverURL: ""
+  clientURL: ""

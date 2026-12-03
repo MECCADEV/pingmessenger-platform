@@ -37,6 +37,11 @@ type Config struct {
 	OpenIMSharedSecret           string
 	OpenIMAdminUserID            string
 	OpenIMWebhookGRPCAddr        string
+	LiveKitURL                   string
+	LiveKitClientURL             string
+	LiveKitAPIKey                string
+	LiveKitAPISecret             string
+	LiveKitTokenTTL              time.Duration
 	DeviceTokenEncryptionKey     string
 	EmailProvider                string
 	SMTPAddress                  string
@@ -83,6 +88,10 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	liveKitTokenTTL, err := duration("LIVEKIT_TOKEN_TTL", "10m")
+	if err != nil || liveKitTokenTTL < time.Minute || liveKitTokenTTL > time.Hour {
+		return Config{}, fmt.Errorf("LIVEKIT_TOKEN_TTL must be between 1m and 1h")
+	}
 	c := Config{
 		AppEnv: value("APP_ENV", "development"), TermsRequiredVersion: value("TERMS_REQUIRED_VERSION", "2026-11-10"),
 		ModeratorUsername: os.Getenv("MODERATOR_USERNAME"), ModeratorPassword: os.Getenv("MODERATOR_PASSWORD"), HTTPAddr: value("HTTP_ADDR", ":8080"),
@@ -93,6 +102,7 @@ func Load() (Config, error) {
 		DocumentMaxBytes: documentMaxBytes, DocumentMaxCount: documentMaxCount, DocumentMaxBytes24h: documentMaxBytes24h, DocumentRetention: documentRetention,
 		DocumentAllowedMIMEs: value("DOCUMENT_ALLOWED_MIMES", "application/pdf,application/rtf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain,text/csv,application/zip"),
 		OpenIMAPIToken:       os.Getenv("OPENIM_API_TOKEN"), OpenIMServiceToken: os.Getenv("OPENIM_SERVICE_TOKEN"), OpenIMSharedSecret: os.Getenv("OPENIM_SHARED_SECRET"), OpenIMAdminUserID: value("OPENIM_ADMIN_USER_ID", "imAdmin"), OpenIMWebhookGRPCAddr: value("OPENIM_WEBHOOK_GRPC_ADDR", ":9090"),
+		LiveKitURL: os.Getenv("LIVEKIT_URL"), LiveKitClientURL: os.Getenv("LIVEKIT_CLIENT_URL"), LiveKitAPIKey: os.Getenv("LIVEKIT_API_KEY"), LiveKitAPISecret: os.Getenv("LIVEKIT_API_SECRET"), LiveKitTokenTTL: liveKitTokenTTL,
 		DeviceTokenEncryptionKey: os.Getenv("DEVICE_TOKEN_ENCRYPTION_KEY"),
 		EmailProvider:            value("EMAIL_PROVIDER", "smtp"), SMTPAddress: os.Getenv("SMTP_ADDRESS"), SMTPFrom: os.Getenv("SMTP_FROM"), EmailMirrorSMTPAddress: os.Getenv("EMAIL_MIRROR_SMTP_ADDRESS"), EmailMirrorFrom: value("EMAIL_MIRROR_FROM", "e2e-mirror@pingmessenger.local"), AWSRegion: os.Getenv("AWS_REGION"), AWSSNSTopicARN: os.Getenv("AWS_SNS_TOPIC_ARN"), AWSSESFromEmail: os.Getenv("AWS_SES_FROM_EMAIL"), SMSMirrorTopicARN: os.Getenv("SMS_MIRROR_TOPIC_ARN"), PingPayEventSecret: os.Getenv("PINGPAY_EVENT_SECRET"),
 		// No public RPC fallback in a deployed process; local development can opt
@@ -110,6 +120,9 @@ func Load() (Config, error) {
 	}
 	if c.DeviceTokenEncryptionKey == "" {
 		return Config{}, fmt.Errorf("DEVICE_TOKEN_ENCRYPTION_KEY is required")
+	}
+	if (c.LiveKitURL != "" || c.LiveKitClientURL != "" || c.LiveKitAPIKey != "" || c.LiveKitAPISecret != "") && (c.LiveKitURL == "" || c.LiveKitClientURL == "" || c.LiveKitAPIKey == "" || c.LiveKitAPISecret == "") {
+		return Config{}, fmt.Errorf("LIVEKIT_URL, LIVEKIT_CLIENT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET must be configured together")
 	}
 	if (c.ModeratorUsername == "") != (c.ModeratorPassword == "") {
 		return Config{}, fmt.Errorf("MODERATOR_USERNAME and MODERATOR_PASSWORD must be configured together")

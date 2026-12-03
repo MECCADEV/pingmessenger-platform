@@ -1,0 +1,236 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "plan": "livekit-video-calls",
+  "plan_doc": "00-plan.md",
+  "source_task": "Implement backend LiveKit calls, REST/WebSocket policy delivery, E2E coverage, and local MicroK8s runtime verification.",
+  "status": "in_progress",
+  "updated": "2026-12-03 \u2014 rebased on origin/main; production LiveKit is running; API release pending",
+  "ordering_rationale": "Establish persistence and authorization before realtime delivery; verify E2E contracts before deployment; runtime gate runs last.",
+  "completed": [
+    {
+      "phase": "service_contracts",
+      "order": 1,
+      "tier": 2,
+      "status": "completed",
+      "description": "Define call service, policy, auth boundaries, config, OpenAPI contract.",
+      "verification": "Models and route contract agree with plan defaults and fail-closed authorization.",
+      "implementation_evidence": "REST/OpenAPI, model, and LiveKit configuration implemented; Go package tests pass."
+    },
+    {
+      "phase": "durable_api",
+      "order": 2,
+      "tier": 3,
+      "status": "completed",
+      "description": "Persist calls, policies, participants, permission requests; integrate LiveKit room/token operations.",
+      "depends_on": [
+        "service_contracts"
+      ],
+      "verification": "API integration tests and migrations cover lifecycle, policy, capacity, and authorization.",
+      "implementation_evidence": "Migration 0036, transactional call/policy/event state, LiveKit scoped tokens, lifecycle, permission queue, and webhook reconciliation implemented; database integration tests pass."
+    },
+    {
+      "phase": "membership_authority",
+      "order": 3,
+      "tier": 3,
+      "status": "completed",
+      "description": "Verify OpenIM group membership and establish server-verifiable community call roles.",
+      "depends_on": [
+        "service_contracts"
+      ],
+      "verification": "Tests prove unauthorized group/community actors cannot obtain call access.",
+      "implementation_evidence": "Direct/group checks use OpenIM APIs; community roles are platform-owned and fail closed; repository discovery tests cover all three call types."
+    },
+    {
+      "phase": "websocket_recovery",
+      "order": 4,
+      "tier": 3,
+      "status": "completed",
+      "description": "Deliver authorized versioned call events with replay/snapshot recovery and cross-replica fanout.",
+      "depends_on": [
+        "durable_api",
+        "membership_authority"
+      ],
+      "verification": "Concurrent delivery, disconnect/reconnect, fanout failure, and REST fallback E2E cases pass.",
+      "implementation_evidence": "Authenticated WebSocket event replay and REST snapshot fallback pass deployed API E2E; policy rows and call events commit transactionally."
+    },
+    {
+      "phase": "push_deploy_config",
+      "order": 5,
+      "tier": 2,
+      "status": "completed",
+      "description": "Add policy-filtered FCM/APNs dispatch boundary and deployment configuration/docs.",
+      "depends_on": [
+        "durable_api",
+        "membership_authority"
+      ],
+      "verification": "Fake-provider tests validate defaults/filtering; Helm templates render.",
+      "implementation_evidence": "Policy-gated PostgreSQL invitation outbox retries through OpenIM custom/offline-push pipeline; fake outage + concurrent ordinary message integration test passes; Helm lint/template pass."
+    },
+    {
+      "phase": "e2e_concurrency",
+      "order": 6,
+      "tier": 3,
+      "status": "completed",
+      "description": "Exercise call auth, LiveKit lifecycle, limits, concurrency with message delivery, and fallback.",
+      "depends_on": [
+        "websocket_recovery",
+        "push_deploy_config"
+      ],
+      "verification": "The E2E acceptance matrix in 00-plan.md passes.",
+      "implementation_evidence": "101 simultaneous joins yield exactly 100; webhook replay/order and invitation retry tests pass; deployed community API E2E passes."
+    },
+    {
+      "phase": "review_gate",
+      "order": 7,
+      "tier": "review_gate",
+      "status": "completed",
+      "description": "Review backend changes and fix authorization, transaction, OpenAPI, and deployment gaps.",
+      "max_iterations": 2,
+      "implementation_evidence": "Reviewed changed authorization, transaction, OpenAPI, schema, and deployment paths; fixed nullable password scan and direct-context normalization."
+    },
+    {
+      "phase": "verification_gate",
+      "order": 8,
+      "tier": "verification_gate",
+      "status": "completed",
+      "description": "Compare implementation and test evidence against plan/matrix.",
+      "misalignments": [],
+      "implementation_evidence": "Full Go test suite, tagged E2E compile, database integration suite, Helm lint/template, and diff check pass; no unresolved code-plan mismatches."
+    },
+    {
+      "phase": "loop_gate",
+      "order": 9,
+      "tier": "loop_gate",
+      "status": "completed",
+      "description": "Resolve all verification-gate misalignments.",
+      "completion_rule": "Closed: verification_gate misalignments is empty; residuals are explicitly documented.",
+      "implementation_evidence": "Closed after verification gate reported no unresolved implementation mismatches; media-client validation remains an explicit backend-scope residual."
+    },
+    {
+      "phase": "microk8s_runtime",
+      "order": 10,
+      "tier": "runtime_gate",
+      "status": "completed",
+      "description": "Deploy task worktree and verify runtime E2E matrix in local MicroK8s.",
+      "matrix_ref": "00-plan.md#e2e-acceptance-matrix",
+      "harness": "tests/e2e/video_calls_test.go",
+      "matrix_rows": [
+        {
+          "scenario": "isolated MicroK8s release and migration",
+          "flag": "PASS",
+          "matrix_status": "API, PostgreSQL, and LiveKit pods ready in video-calls-e2e namespace."
+        },
+        {
+          "scenario": "community authorization/password/camera and screen-share requests",
+          "flag": "PASS",
+          "matrix_status": "Deployed API E2E passed with both parallel media limits, role gating, and permission approvals."
+        },
+        {
+          "scenario": "LiveKit RoomService connectivity and credentials",
+          "flag": "PASS",
+          "matrix_status": "ListRooms authenticated successfully against local MicroK8s LiveKit."
+        },
+        {
+          "scenario": "WebSocket event replay/settings and REST fallback",
+          "flag": "PASS",
+          "matrix_status": "Deployed API E2E passed."
+        },
+        {
+          "scenario": "100 participant concurrency",
+          "flag": "PASS",
+          "matrix_status": "Database-backed 101-way concurrent join test passed; exactly 100 admitted."
+        },
+        {
+          "scenario": "concurrent ordinary message and invite retry/fallback",
+          "flag": "PASS",
+          "matrix_status": "Integration fake OpenIM outage/retry test passed; call state remained durable."
+        },
+        {
+          "scenario": "direct/group call membership against live OpenIM",
+          "flag": "PARTIAL",
+          "matrix_status": "Repository discovery tests pass; existing MicroK8s OpenIM MySQL pod is CrashLoopBackOff, so successful live membership authorization could not be validated."
+        },
+        {
+          "scenario": "real client WebRTC media and APNs/FCM display",
+          "flag": "OUT_OF_SCOPE",
+          "matrix_status": "Backend-only task; requires frontend client and provider credentials/configuration."
+        }
+      ],
+      "implementation_evidence": "Task-owned video-calls-e2e release migrated and became healthy; deployed community-call E2E passed and LiveKit dev service returned HTTP 200."
+    },
+    {
+      "phase": "reconcile_origin_main",
+      "order": 11,
+      "tier": 3,
+      "status": "completed",
+      "description": "Rebase feature changes onto current origin/main and resolve contract conflicts.",
+      "implementation_evidence": "Rebased onto cff232d; retained latest channel endpoints, moved call migration after existing 0034/0035 to 0036, bumped OpenAPI to 0.18.0."
+    },
+    {
+      "phase": "client_contract",
+      "order": 12,
+      "tier": 2,
+      "status": "completed",
+      "description": "Publish API changeset and client integration notes with official SDK links.",
+      "implementation_evidence": "Added changesets/0.18.0.yaml and docs/video-calls/README.md client API/REST/WebSocket/SDK instructions."
+    },
+    {
+      "phase": "production_livekit",
+      "order": 13,
+      "tier": "runtime_gate",
+      "status": "completed",
+      "description": "Provision isolated public media node, ports, LiveKit server, and signaling route.",
+      "implementation_evidence": "chainsystems shark nodegroup video-calls-media-public ACTIVE; media SG attached only to that public node; LiveKit v1.9.7 healthy; Gateway HTTPRoute Accepted/ResolvedRefs; public WSS handshake reaches LiveKit (401 without token); RoomService integration test passes."
+    }
+  ],
+  "pending": [
+    {
+      "phase": "pr_ci_merge",
+      "order": 14,
+      "tier": "note",
+      "status": "not_started",
+      "description": "Push branch, pass required checks, and merge to main."
+    },
+    {
+      "phase": "production_api_rollout",
+      "order": 15,
+      "tier": "runtime_gate",
+      "status": "not_started",
+      "description": "Trigger manual production workflow after merge; verify migration 0036, API health and 0.18.0 call routes."
+    },
+    {
+      "phase": "production_group_e2e",
+      "order": 16,
+      "tier": "runtime_gate",
+      "status": "not_started",
+      "description": "Run disposable OpenIM group membership and LiveKit join test against production API; verify cleanup."
+    }
+  ],
+  "open_risks_ref": "00-plan.md#runtime-prerequisites-and-known-risks",
+  "design_decisions": [
+    {
+      "id": "control-plane",
+      "decision": "PingMessenger platform API owns call authorization/policy and LiveKit only owns media transport.",
+      "why": "OpenIM group messaging is not the authoritative source for call policy or community roles."
+    },
+    {
+      "id": "recovery",
+      "decision": "REST/database state is authoritative; WebSocket is versioned, replayable delivery.",
+      "why": "Transient fanout failure must not lose committed call/settings updates."
+    },
+    {
+      "id": "frontend-scope",
+      "decision": "No frontend code changes.",
+      "why": "User explicitly constrained this work to the backend plan and services."
+    }
+  ],
+  "notes": [
+    "Deployed via MicroK8s Helm release video-calls-e2e in namespace video-calls-e2e; retained for review.",
+    "Host port-forward was unavailable because kubelet 10.10.10.1:10250 timed out; E2E ran against the task-owned API pod IP.",
+    "Existing OpenIM MySQL is CrashLoopBackOff. Group/direct membership checks fail closed, and successful upstream membership runtime behavior remains unverified.",
+    "No frontend files were changed. Real WebRTC media and provider-native APNs/FCM presentation were not verified.",
+    "Production LiveKit is installed in EKS shark namespace video-calls using the official chart 1.9.0 with server v1.9.7. Dedicated public node has host networking; only its separate media SG allows TCP 7881 and UDP 50000-60000 from the internet.",
+    "LiveKit signaling is routed as /rtc through the existing HTTPS API hostname; LIVEKIT runtime credentials are stored in Kubernetes Secrets and are not recorded in this plan or checked-in files.",
+    "The production media topology is one node without TURN or Redis multi-node HA. Real client ICE/audio/video packet flow remains to be verified with a client SDK."
+  ]
+}

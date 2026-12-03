@@ -832,7 +832,7 @@ type paymentEventOutput struct {
 }
 
 func newDocument() (*DocumentModel, error) {
-	config := huma.DefaultConfig("PingMessenger API", "0.17.1")
+	config := huma.DefaultConfig("PingMessenger API", "0.18.0")
 	// Disable all Huma HTTP endpoints. The running FastHTTP router is unchanged.
 	config.OpenAPIPath = ""
 	config.DocsPath = ""
@@ -957,6 +957,23 @@ func newDocument() (*DocumentModel, error) {
 	unlikeChannelPost := operation(http.MethodDelete, "/v1/channels/{channelID}/posts/{messageID}/like", "unlikeChannelPost", "Channels", "Remove the authenticated channel member's Like from a post.", 200, bearer)
 	unlikeChannelPost.Errors = append(unlikeChannelPost.Errors, http.StatusForbidden, http.StatusNotFound, http.StatusBadGateway)
 	register[channelPostLikeInput, channelPostLikeOutput](api, unlikeChannelPost)
+	register[communityCreateInput, communityOutput](api, operation(http.MethodPost, "/v1/communities", "createCallCommunity", "Communities", "Create the server-authoritative community record used for call membership and moderator policy.", 201, bearer))
+	register[communityMemberInput, statusOutput](api, operation(http.MethodPut, "/v1/communities/{communityID}/members", "putCallCommunityMember", "Communities", "Add or update a community member role. Only owners/admins may change roles; members and roles are verified server-side for calls.", 200, bearer))
+	register[communityMemberPathInput, emptyOutput](api, operation(http.MethodDelete, "/v1/communities/{communityID}/members/{userID}", "deleteCallCommunityMember", "Communities", "Remove a community member. Owners/admins only; owner membership cannot be removed through this route.", 204, bearer))
+	register[callCreateInput, callOutput](api, operation(http.MethodPost, "/v1/calls", "createVideoCall", "Video Calls", "Create a direct, group, or community LiveKit call. Any verified group member may start; only community owners/admins/moderators may start. The participant limit is capped at 100. Call notifications default to deny_all.", 201, bearer))
+	register[callListInput, callListOutput](api, operation(http.MethodGet, "/v1/calls", "listVideoCalls", "Video Calls", "List calls for an authorized context. Direct context_id is the other account UUID; group context_id is the OpenIM group ID; community context_id is the platform community UUID.", 200, bearer))
+	register[callPathInput, callOutput](api, operation(http.MethodGet, "/v1/calls/{callID}", "getVideoCall", "Video Calls", "Get call state, policy, and current participant count for an authorized context member.", 200, bearer))
+	register[callPathInput, callWebSocketOutput](api, operation(http.MethodGet, "/v1/calls/{callID}/ws", "videoCallWebSocket", "Video Calls", "Receive versioned call and settings events. Use ?after=<event_id> to resume; fetch GET /v1/calls/{callID} for a snapshot after reconnect. Events are persisted before delivery and the database is polled across replicas.", 101, bearer))
+	register[callJoinInput, callJoinOutput](api, operation(http.MethodPost, "/v1/calls/{callID}/join", "joinVideoCall", "Video Calls", "Join an authorized call and receive a short-lived room-scoped LiveKit token. Capacity and call password are enforced server-side; video/screen-share limits create host approval requests.", 200, bearer))
+	register[callPathInput, emptyOutput](api, operation(http.MethodPost, "/v1/calls/{callID}/leave", "leaveVideoCall", "Video Calls", "Leave a call and release published track permissions.", 204, bearer))
+	register[callPathInput, emptyOutput](api, operation(http.MethodPost, "/v1/calls/{callID}/end", "endVideoCall", "Video Calls", "End a call created by the authenticated user and close its LiveKit room.", 204, bearer))
+	register[callParticipantPathInput, emptyOutput](api, operation(http.MethodPost, "/v1/calls/{callID}/participants/{userID}/remove", "removeVideoCallParticipant", "Video Calls", "Remove a call participant. Call creators and authorized group/community moderators may remove participants.", 204, bearer))
+	register[permissionRequestInput, permissionRequestOutput](api, operation(http.MethodPost, "/v1/calls/{callID}/permission-requests", "createVideoCallPermissionRequest", "Video Calls", "Request a video or screen-share capability when configured parallel limits prevent publishing.", 201, bearer))
+	register[callPathInput, permissionListOutput](api, operation(http.MethodGet, "/v1/calls/{callID}/permission-requests", "listVideoCallPermissionRequests", "Video Calls", "List permission requests for the call creator or an authorized moderator.", 200, bearer))
+	register[permissionReviewInput, permissionRequestOutput](api, operation(http.MethodPost, "/v1/calls/{callID}/permission-requests/{requestID}/review", "reviewVideoCallPermissionRequest", "Video Calls", "Approve or deny a video/screen-share permission request. Approval rechecks capacity under a call-level lock and updates LiveKit permissions.", 200, bearer))
+	register[callPolicyPathInput, callPolicyOutput](api, operation(http.MethodGet, "/v1/call-policies/{contextType}/{contextID}", "getVideoCallPolicy", "Video Calls", "Get server-managed call controls. Call notifications default to deny_all; community notifications are disabled by default.", 200, bearer))
+	register[callPolicyInput, callPolicyOutput](api, operation(http.MethodPut, "/v1/call-policies/{contextType}/{contextID}", "putVideoCallPolicy", "Video Calls", "Update group/community call controls. Group and community administrators only. Policy updates are delivered to active-call WebSocket subscribers and can be recovered through REST.", 200, bearer))
+	register[struct{}, struct{}](api, operation(http.MethodPost, "/v1/calls/livekit/webhook", "liveKitWebhook", "Video Calls", "Verify and idempotently apply signed LiveKit room/participant lifecycle webhooks.", 200, public))
 
 	storyCreate := operation(http.MethodPost, "/v1/stories", "createStory", "Stories", "Create an image, video, or text status. Text statuses carry up to 700 characters and a required #RRGGBB background color; media responses use short-lived private S3 URLs. Idempotency-Key is optional and owner-scoped: the same key and semantic payload returns the original story for 30 days; a different payload returns 409, and a deleted or expired result returns 410. Requests without a key retain legacy behavior and may create duplicates when retried after an unknown outcome.", 201, bearer)
 	storyCreate.MaxBodyBytes = 10 << 20
@@ -1251,6 +1268,98 @@ type channelPostLikeInput struct {
 type channelPostLikeOutput struct {
 	Body channels.LikeSummary
 }
+
+type communityCreateBody struct {
+	Name string `json:"name" minLength:"1" maxLength:"120"`
+}
+type communityCreateInput struct{ Body communityCreateBody }
+type communityOutput struct{ Body map[string]any }
+type communityMemberBody struct {
+	UserID                string `json:"user_id" format:"uuid"`
+	Role                  string `json:"role" enum:"admin,moderator,member"`
+	CanStartCalls         bool   `json:"can_start_calls"`
+	CanRemoveParticipants bool   `json:"can_remove_participants"`
+}
+type communityMemberInput struct {
+	CommunityID string `path:"communityID" format:"uuid"`
+	Body        communityMemberBody
+}
+type communityMemberPathInput struct {
+	CommunityID string `path:"communityID" format:"uuid"`
+	UserID      string `path:"userID" format:"uuid"`
+}
+type statusOutput struct{ Body map[string]string }
+
+type callCreateBody struct {
+	ContextType string `json:"context_type" enum:"direct,group,community"`
+	ContextID   string `json:"context_id" minLength:"1" maxLength:"256"`
+	Password    string `json:"password,omitempty" minLength:"8" maxLength:"72"`
+}
+type callCreateInput struct{ Body callCreateBody }
+type callOutput struct{ Body map[string]any }
+type callListInput struct {
+	ContextType string `query:"context_type" enum:"direct,group,community"`
+	ContextID   string `query:"context_id" minLength:"1" maxLength:"256"`
+}
+type callListOutput struct{ Body map[string]any }
+type callPathInput struct {
+	CallID string `path:"callID" format:"uuid"`
+}
+type callWebSocketOutput struct {
+	Body struct {
+		Type    string         `json:"type"`
+		EventID int64          `json:"event_id"`
+		Version int64          `json:"version"`
+		Payload map[string]any `json:"payload"`
+	}
+}
+type callJoinBody struct {
+	Password string `json:"password,omitempty" maxLength:"72"`
+}
+type callJoinInput struct {
+	CallID string `path:"callID" format:"uuid"`
+	Body   callJoinBody
+}
+type callJoinOutput struct{ Body map[string]any }
+type callParticipantPathInput struct {
+	CallID string `path:"callID" format:"uuid"`
+	UserID string `path:"userID" format:"uuid"`
+}
+type permissionRequestBody struct {
+	Capability string `json:"capability" enum:"video,screen_share"`
+}
+type permissionRequestInput struct {
+	CallID string `path:"callID" format:"uuid"`
+	Body   permissionRequestBody
+}
+type permissionRequestOutput struct{ Body map[string]any }
+type permissionListOutput struct{ Body map[string]any }
+type permissionReviewBody struct {
+	Decision string `json:"decision" enum:"approved,denied"`
+}
+type permissionReviewInput struct {
+	CallID    string `path:"callID" format:"uuid"`
+	RequestID string `path:"requestID" format:"uuid"`
+	Body      permissionReviewBody
+}
+type callPolicyPathInput struct {
+	ContextType string `path:"contextType" enum:"direct,group,community"`
+	ContextID   string `path:"contextID" minLength:"1" maxLength:"256"`
+}
+type callPolicyBody struct {
+	MessageNotifications    *string `json:"message_notifications,omitempty" enum:"mute_all,none,mentions"`
+	CallNotifications       *string `json:"call_notifications,omitempty" enum:"allow_all,deny_all"`
+	ScreenShareEnabled      *bool   `json:"screen_share_enabled,omitempty"`
+	MaxParallelVideo        *int    `json:"max_parallel_video,omitempty" minimum:"0" maximum:"100"`
+	MaxParallelScreenShare  *int    `json:"max_parallel_screenshare,omitempty" minimum:"0" maximum:"100"`
+	AllowParticipantRemoval *bool   `json:"allow_participant_removal,omitempty"`
+}
+type callPolicyInput struct {
+	ContextType string `path:"contextType" enum:"direct,group,community"`
+	ContextID   string `path:"contextID" minLength:"1" maxLength:"256"`
+	Body        callPolicyBody
+}
+type callPolicyOutput struct{ Body map[string]any }
 
 func register[I, O any](api huma.API, op huma.Operation) {
 	huma.Register(api, op, func(context.Context, *I) (*O, error) { return nil, nil })
