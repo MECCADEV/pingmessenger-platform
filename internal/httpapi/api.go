@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -202,6 +203,7 @@ func (a *API) Router() fasthttp.RequestHandler {
 	r.GET("/admin", a.serveModeratorUI)
 	r.GET("/admin/{filepath:*}", a.serveModeratorUI)
 	a.registerAuthRoutes(r)
+	a.registerWebMyPing(r, os.Getenv("PINGCHAT_WEB_SIGNUP_ORIGIN"), os.Getenv("PINGCHAT_WEB_SIGNUP_GATEWAY_TOKEN"), true)
 	a.registerAccountRoutes(r)
 	a.registerUsernameAvailabilityWS(r)
 	a.registerPasswordRoutes(r)

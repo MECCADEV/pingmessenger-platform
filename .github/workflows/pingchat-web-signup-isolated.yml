@@ -1,0 +1,37 @@
+name: PingChat MyPing isolated signup
+on:
+  push:
+    branches: [test/pingchat-web-myping-20261210]
+permissions:
+  contents: read
+jobs:
+  shared-signup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_DB: platform_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: [5432:5432]
+        options: --health-cmd "pg_isready -U postgres -d platform_test" --health-interval 5s --health-timeout 4s --health-retries 12
+      redis:
+        image: redis:7
+        ports: [6379:6379]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 4s --health-retries 12
+    env:
+      APP_ENV: test
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/platform_test?sslmode=disable
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/platform_test?sslmode=disable
+      TEST_SIGNUP_REDIS_URL: redis://localhost:6379/3
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - name: Migrate disposable database
+        run: go run ./cmd/db -mode=migrate
+      - name: Verify same MyPing signs in through native iOS and Android contracts
+        run: go test -count=1 -race -timeout=4m -v ./internal/httpapi -run '^TestWebMyPingSignupUsesExistingAppAccount$'
