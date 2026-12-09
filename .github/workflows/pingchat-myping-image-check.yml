@@ -1,0 +1,47 @@
+name: Build isolated PingChat MyPing release image
+on:
+  push:
+    branches: [test/pingchat-myping-image-20261210]
+    paths: ['.github/workflows/pingchat-myping-image-check.yml']
+permissions:
+  contents: read
+jobs:
+  build-image-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Check out the tested source only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 0d92e358fe0186a8a92679e758bcc14a9005d1af
+          persist-credentials: false
+      - name: Build the actual linux/amd64 production-format image without pushing
+        env:
+          SOURCE_SHA: 0d92e358fe0186a8a92679e758bcc14a9005d1af
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          export DOCKER_BUILDKIT=1
+          out="$RUNNER_TEMP/pingchat-myping"
+          mkdir -m 700 "$out"
+          docker build --platform linux/amd64 --tag pingchat-myping:candidate \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" .
+          test "$(docker image inspect --format '{{.Architecture}}' pingchat-myping:candidate)" = amd64
+          test "$(docker image inspect --format '{{.Config.User}}' pingchat-myping:candidate)" = nonroot
+          id=$(docker create pingchat-myping:candidate)
+          trap 'docker rm "$id" >/dev/null' EXIT
+          docker cp "$id:/app/migrations/0037_pingchat_web_myping.sql" "$out/0037.sql"
+          cmp migrations/0037_pingchat_web_myping.sql "$out/0037.sql"
+          docker save pingchat-myping:candidate | gzip -n > "$out/pingchat-myping-linux-amd64.tar.gz"
+          (cd "$out"; sha256sum pingchat-myping-linux-amd64.tar.gz > SHA256SUMS)
+          printf '%s\n' "$SOURCE_SHA" > "$out/source_commit.txt"
+          docker image inspect --format '{{.Id}}' pingchat-myping:candidate > "$out/image_id.txt"
+          echo 'MYPING_RELEASE_IMAGE_CHECK_OK'
+      - name: Save the private test build for verified release handoff
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pingchat-myping-image-candidate
+          path: ${{ runner.temp }}/pingchat-myping/
+          if-no-files-found: error
+          retention-days: 2
