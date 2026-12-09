@@ -37,10 +37,3 @@ jobs:
           printf '%s\n' "$SOURCE_SHA" > "$out/source_commit.txt"
           docker image inspect --format '{{.Id}}' pingchat-myping:candidate > "$out/image_id.txt"
           echo 'MYPING_RELEASE_IMAGE_CHECK_OK'
-      - name: Save the private test build for verified release handoff
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: pingchat-myping-image-candidate
-          path: ${{ runner.temp }}/pingchat-myping/
-          if-no-files-found: error
-          retention-days: 2
