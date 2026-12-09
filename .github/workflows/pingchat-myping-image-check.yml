@@ -2,7 +2,6 @@ name: Build isolated PingChat MyPing release image
 on:
   push:
     branches: [test/pingchat-myping-image-20261210]
-    paths: ['.github/workflows/pingchat-myping-image-check.yml']
 permissions:
   contents: read
 jobs:
