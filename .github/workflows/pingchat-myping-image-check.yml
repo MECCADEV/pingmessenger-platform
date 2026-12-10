@@ -27,7 +27,9 @@ jobs:
           docker build --platform linux/amd64 --tag pingchat-myping:candidate \
             --label "org.opencontainers.image.revision=$SOURCE_SHA" .
           test "$(docker image inspect --format '{{.Architecture}}' pingchat-myping:candidate)" = amd64
-          test "$(docker image inspect --format '{{.Config.User}}' pingchat-myping:candidate)" = nonroot
+          user="$(docker image inspect --format '{{.Config.User}}' pingchat-myping:candidate)"
+          printf 'container user/group: %s\n' "$user"
+          test "$user" = 'nonroot:nonroot'
           id=$(docker create pingchat-myping:candidate)
           trap 'docker rm "$id" >/dev/null' EXIT
           docker cp "$id:/app/migrations/0037_pingchat_web_myping.sql" "$out/0037.sql"
