@@ -15,6 +15,7 @@ import (
 )
 
 func (a *API) registerAuthRoutes(r *router.Router) {
+	registerQR(a, r)
 	r.POST("/v1/auth/signup", a.signup)
 	r.POST("/v1/auth/verify-username", a.verifyUsername)
 	r.POST("/v1/auth/login", a.loginPassword)
