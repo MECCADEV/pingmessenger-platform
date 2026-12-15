@@ -19,6 +19,7 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 		blocked bool
 		pending bool
 		wrongToken bool
+		wrongClaims bool
 		accept bool
 		wantPath string
 		wantData map[string]any
@@ -27,6 +28,7 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 			wantData: map[string]any{"fromUserID": "alice", "toUserID": "bob"}},
 		{name: "self request", mode: "request", actor: "bob"},
 		{name: "admin token cannot be used for a request", mode: "request", actor: "alice", wrongToken: true},
+		{name: "token for another user cannot be used", mode: "request", actor: "alice", wrongClaims: true},
 		{name: "reverse block", mode: "request", actor: "alice", blocked: true},
 		{name: "sender cannot decide", mode: "respond", actor: "alice", pending: true},
 		{name: "no pending invitation", mode: "respond", actor: "bob"},
@@ -47,7 +49,7 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 					return
 				}
 				expectedToken := "fixture-" + tc.actor
-				if r.URL.Path == "/auth/get_user_token" || r.URL.Path == "/friend/is_black" {
+				if r.URL.Path == "/friend/is_black" {
 					expectedToken = "fixture-admin"
 				}
 				if r.Header.Get("token") != expectedToken || r.Header.Get("operationID") == "" {
@@ -57,16 +59,15 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 				}
 				var data any
 				switch r.URL.Path {
-				case "/auth/get_user_token":
-					want := map[string]any{"userID": tc.actor, "platformID": float64(5)}
-					if !reflect.DeepEqual(payload, want) {
-						t.Errorf("unexpected user token request: %#v", payload)
+				case "/auth/parse_token":
+					if !reflect.DeepEqual(payload, map[string]any{"token": expectedToken}) {
+						t.Errorf("unexpected token validation request")
 					}
-					token := "fixture-" + tc.actor
-					if tc.wrongToken {
-						token = "fixture-admin"
+					userID := tc.actor
+					if tc.wrongClaims {
+						userID = "another-user"
 					}
-					data = map[string]string{"token": token}
+					data = map[string]any{"userID": userID, "platformID": 5}
 				case "/friend/is_black":
 					data = map[string]bool{"inUser1Blacks": tc.blocked && payload["userID1"] == "bob"}
 				case "/friend/get_designated_friend_apply":
@@ -94,10 +95,14 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			token := "fixture-" + tc.actor
+			if tc.wrongToken {
+				token = "fixture-admin"
+			}
 			if tc.mode == "request" {
-				err = client.RequestFriend(ctx, tc.actor, "bob")
+				err = client.RequestFriend(ctx, tc.actor, "bob", token)
 			} else {
-				err = client.RespondToFriend(ctx, tc.actor, "alice", "bob", tc.accept)
+				err = client.RespondToFriend(ctx, tc.actor, "alice", "bob", token, tc.accept)
 			}
 			var changed string
 			select {
@@ -126,11 +131,12 @@ func TestListIncomingFriendApplicationsUsesRecipientToken(t *testing.T) {
 		var response any
 		expected := "fixture-admin"
 		switch r.URL.Path {
-		case "/auth/get_user_token":
-			if payload["userID"] != "bob" {
-				t.Errorf("token requested for another user: %#v", payload)
+		case "/auth/parse_token":
+			expected = "fixture-bob"
+			if payload["token"] != expected {
+				t.Error("unexpected token validation request")
 			}
-			response = map[string]string{"token": "fixture-bob"}
+			response = map[string]any{"userID":"bob","platformID":5}
 		case "/friend/get_friend_apply_list":
 			expected = "fixture-bob"
 			if payload["userID"] != "bob" || !reflect.DeepEqual(payload["handleResults"], []any{float64(0)}) {
@@ -164,7 +170,7 @@ func TestListIncomingFriendApplicationsUsesRecipientToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	requests, err := client.ListIncomingFriendApplications(context.Background(), "bob", 1)
+	requests, err := client.ListIncomingFriendApplications(context.Background(), "bob", "fixture-bob", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
