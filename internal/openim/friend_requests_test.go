@@ -18,6 +18,7 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 		actor string
 		blocked bool
 		pending bool
+		wrongToken bool
 		accept bool
 		wantPath string
 		wantData map[string]any
@@ -25,6 +26,7 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 		{name: "request", mode: "request", actor: "alice", wantPath: "/friend/add_friend",
 			wantData: map[string]any{"fromUserID": "alice", "toUserID": "bob"}},
 		{name: "self request", mode: "request", actor: "bob"},
+		{name: "admin token cannot be used for a request", mode: "request", actor: "alice", wrongToken: true},
 		{name: "reverse block", mode: "request", actor: "alice", blocked: true},
 		{name: "sender cannot decide", mode: "respond", actor: "alice", pending: true},
 		{name: "no pending invitation", mode: "respond", actor: "bob"},
@@ -44,13 +46,27 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				if r.Header.Get("token") != "fixture-admin" || r.Header.Get("operationID") == "" {
+				expectedToken := "fixture-" + tc.actor
+				if r.URL.Path == "/auth/get_user_token" || r.URL.Path == "/friend/is_black" {
+					expectedToken = "fixture-admin"
+				}
+				if r.Header.Get("token") != expectedToken || r.Header.Get("operationID") == "" {
 					t.Error("missing upstream transport headers")
 					w.WriteHeader(http.StatusUnauthorized)
 					return
 				}
 				var data any
 				switch r.URL.Path {
+				case "/auth/get_user_token":
+					want := map[string]any{"userID": tc.actor, "platformID": float64(5)}
+					if !reflect.DeepEqual(payload, want) {
+						t.Errorf("unexpected user token request: %#v", payload)
+					}
+					token := "fixture-" + tc.actor
+					if tc.wrongToken {
+						token = "fixture-admin"
+					}
+					data = map[string]string{"token": token}
 				case "/friend/is_black":
 					data = map[string]bool{"inUser1Blacks": tc.blocked && payload["userID1"] == "bob"}
 				case "/friend/get_designated_friend_apply":
