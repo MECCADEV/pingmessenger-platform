@@ -36,7 +36,7 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 			wantData: map[string]any{"fromUserID": "alice", "toUserID": "bob", "handleResult": float64(-1)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var changed string
+			mutations := make(chan string, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var payload map[string]any
 				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -60,9 +60,13 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 					}
 					data = map[string]any{"friendRequests": requests}
 				default:
-					changed = r.URL.Path
-					if changed != tc.wantPath || !reflect.DeepEqual(payload, tc.wantData) {
-						t.Errorf("unexpected mutation: %s %#v", changed, payload)
+					select {
+					case mutations <- r.URL.Path:
+					default:
+						t.Error("mutation replayed")
+					}
+					if r.URL.Path != tc.wantPath || !reflect.DeepEqual(payload, tc.wantData) {
+						t.Errorf("unexpected mutation: %s %#v", r.URL.Path, payload)
 					}
 				}
 				if err := json.NewEncoder(w).Encode(map[string]any{"errCode": 0, "data": data}); err != nil {
@@ -78,6 +82,11 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 				err = client.RequestFriend(ctx, tc.actor, "bob")
 			} else {
 				err = client.RespondToFriend(ctx, tc.actor, "alice", "bob", tc.accept)
+			}
+			var changed string
+			select {
+			case changed = <-mutations:
+			default:
 			}
 			if tc.wantPath == "" {
 				if !errors.Is(err, ErrFriendRequestUnavailable) || changed != "" {
