@@ -24,7 +24,7 @@ type FriendApplication struct {
 
 // RequestFriend uses identities already resolved by the Platform API.
 // requesterID must come from the authenticated session.
-func (c *HTTPClient) RequestFriend(ctx context.Context, requesterID, recipientID string) error {
+func (c *HTTPClient) RequestFriend(ctx context.Context, requesterID, recipientID, token string) error {
 	if err := c.checkFriendPair(ctx, requesterID, recipientID); err != nil {
 		return err
 	}
@@ -32,8 +32,7 @@ func (c *HTTPClient) RequestFriend(ctx context.Context, requesterID, recipientID
 		FromUserID string `json:"fromUserID"`
 		ToUserID string `json:"toUserID"`
 	}{requesterID, recipientID}
-	token, err := c.friendUserToken(ctx, requesterID)
-	if err != nil {
+	if err := c.checkFriendUserToken(ctx, requesterID, token); err != nil {
 		return err
 	}
 	return c.callWithToken(ctx, token, "friend/add_friend", payload, nil)
@@ -41,7 +40,7 @@ func (c *HTTPClient) RequestFriend(ctx context.Context, requesterID, recipientID
 
 // RespondToFriend applies a decision only for the authenticated recipient of
 // a pending OpenIM request. requesterID and recipientID are the stored pair.
-func (c *HTTPClient) RespondToFriend(ctx context.Context, actorID, requesterID, recipientID string, accept bool) error {
+func (c *HTTPClient) RespondToFriend(ctx context.Context, actorID, requesterID, recipientID, token string, accept bool) error {
 	if actorID == "" || actorID != recipientID {
 		return ErrFriendRequestUnavailable
 	}
@@ -55,8 +54,7 @@ func (c *HTTPClient) RespondToFriend(ctx context.Context, actorID, requesterID, 
 	var snapshot struct {
 		Requests []FriendApplication `json:"friendRequests"`
 	}
-	token, err := c.friendUserToken(ctx, actorID)
-	if err != nil {
+	if err := c.checkFriendUserToken(ctx, actorID, token); err != nil {
 		return err
 	}
 	if err := c.callWithToken(ctx, token, "friend/get_designated_friend_apply", pair, &snapshot); err != nil {
@@ -86,12 +84,11 @@ func (c *HTTPClient) RespondToFriend(ctx context.Context, actorID, requesterID, 
 
 // ListIncomingFriendApplications reads pending requests as the authenticated
 // recipient. The platform must supply the recipient from its web session.
-func (c *HTTPClient) ListIncomingFriendApplications(ctx context.Context, recipientID string, page int) ([]FriendApplication, error) {
+func (c *HTTPClient) ListIncomingFriendApplications(ctx context.Context, recipientID, token string, page int) ([]FriendApplication, error) {
 	if recipientID == "" || page < 1 || page > 100 {
 		return nil, ErrFriendRequestUnavailable
 	}
-	token, err := c.friendUserToken(ctx, recipientID)
-	if err != nil {
+	if err := c.checkFriendUserToken(ctx, recipientID, token); err != nil {
 		return nil, err
 	}
 	payload := struct {
@@ -126,15 +123,26 @@ func (c *HTTPClient) ListIncomingFriendApplications(ctx context.Context, recipie
 	return visible, nil
 }
 
-func (c *HTTPClient) friendUserToken(ctx context.Context, actorID string) (string, error) {
-	issued, err := c.GetUserToken(ctx, &GetUserTokenRequest{UserID: actorID, PlatformID: friendRequestWebPlatformID})
-	if err != nil {
-		return "", err
+// Reuse the server-held web session token. Issuing a new token can revoke
+// existing sessions under OpenIM's multi-login policy.
+func (c *HTTPClient) checkFriendUserToken(ctx context.Context, actorID, token string) error {
+	if actorID == "" || token == "" || token == c.currentToken() {
+		return ErrFriendRequestUnavailable
 	}
-	if issued == nil || issued.Token == "" || issued.Token == c.currentToken() {
-		return "", ErrFriendRequestUnavailable
+	request := struct {
+		Token string `json:"token"`
+	}{Token: token}
+	var claims struct {
+		UserID string `json:"userID"`
+		PlatformID int `json:"platformID"`
 	}
-	return issued.Token, nil
+	if err := c.callWithToken(ctx, token, "auth/parse_token", request, &claims); err != nil {
+		return ErrFriendRequestUnavailable
+	}
+	if claims.UserID != actorID || claims.PlatformID != friendRequestWebPlatformID {
+		return ErrFriendRequestUnavailable
+	}
+	return nil
 }
 
 func (c *HTTPClient) checkFriendPair(ctx context.Context, firstID, secondID string) error {
