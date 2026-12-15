@@ -114,3 +114,62 @@ func TestFriendRequestOpenIMContract(t *testing.T) {
 		})
 	}
 }
+
+func TestListIncomingFriendApplicationsUsesRecipientToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var response any
+		expected := "fixture-admin"
+		switch r.URL.Path {
+		case "/auth/get_user_token":
+			if payload["userID"] != "bob" {
+				t.Errorf("token requested for another user: %#v", payload)
+			}
+			response = map[string]string{"token": "fixture-bob"}
+		case "/friend/get_friend_apply_list":
+			expected = "fixture-bob"
+			if payload["userID"] != "bob" || !reflect.DeepEqual(payload["handleResults"], []any{float64(0)}) {
+				t.Errorf("unexpected incoming request query: %#v", payload)
+			}
+			response = map[string]any{"FriendRequests": []FriendApplication{
+				{FromUserID: "alice", ToUserID: "bob"},
+				{FromUserID: "blocked", ToUserID: "bob"},
+				{FromUserID: "bob", ToUserID: "bob"},
+				{FromUserID: "alice", ToUserID: "other"},
+				{FromUserID: "alice", ToUserID: "bob", HandleResult: 1},
+			}}
+		case "/friend/is_black":
+			response = map[string]bool{"inUser1Blacks": payload["userID1"] == "blocked"}
+		default:
+			t.Errorf("unexpected endpoint: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.Header.Get("token") != expected {
+			t.Errorf("incorrect token on %s", r.URL.Path)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{"errCode": 0, "data": response}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	client, err := NewHTTPClient(server.URL, "fixture-admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requests, err := client.ListIncomingFriendApplications(context.Background(), "bob", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []FriendApplication{{FromUserID: "alice", ToUserID: "bob"}}
+	if !reflect.DeepEqual(requests, want) {
+		t.Fatalf("incoming applications: got %#v, want %#v", requests, want)
+	}
+}
