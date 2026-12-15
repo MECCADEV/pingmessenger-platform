@@ -139,7 +139,7 @@ func (w *webQRRoutes) capabilities(c *fasthttp.RequestCtx) {
 	if !w.browser(c, "capabilities", false) {
 		return
 	}
-	writeJSON(c, http.StatusOK, map[string]any{"version": 1, "ready": true, "features": map[string]bool{"webAuth": true, "qr": os.Getenv("PINGCHAT_QR_ENABLED") == "true"}})
+	writeJSON(c, http.StatusOK, map[string]any{"version": 1, "ready": true, "features": map[string]bool{"webAuth": true, "chats": false, "directTextOnly": false, "qr": os.Getenv("PINGCHAT_QR_ENABLED") == "true"}})
 }
 func webMyPingNativeCall(parent *fasthttp.RequestCtx, route string, dto any, handle fasthttp.RequestHandler) (int, []byte, string) {
 	requestBody, err := json.Marshal(dto)
