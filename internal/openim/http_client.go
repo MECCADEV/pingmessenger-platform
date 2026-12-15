@@ -448,6 +448,10 @@ func (c *HTTPClient) call(ctx context.Context, operation string, request, respon
 }
 
 func (c *HTTPClient) callOnce(ctx context.Context, operation string, request, response any) error {
+	return c.callWithToken(ctx, c.currentToken(), operation, request, response)
+}
+
+func (c *HTTPClient) callWithToken(ctx context.Context, token, operation string, request, response any) error {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return fmt.Errorf("marshal OpenIM request: %w", err)
@@ -466,7 +470,7 @@ func (c *HTTPClient) callOnce(ctx context.Context, operation string, request, re
 		return fmt.Errorf("create OpenIM operation ID: %w", err)
 	}
 	httpRequest.Header.Set("operationID", hex.EncodeToString(operationID))
-	if token := c.currentToken(); token != "" {
+	if token != "" {
 		// OpenIM's Gin middleware reads the lower-case platform header named
 		// "token"; it does not use HTTP Authorization/Bearer.
 		httpRequest.Header.Set("token", token)
