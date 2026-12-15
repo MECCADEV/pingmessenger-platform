@@ -1,0 +1,91 @@
+package openim
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+)
+
+func TestFriendRequestOpenIMContract(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		mode string
+		actor string
+		blocked bool
+		pending bool
+		accept bool
+		wantPath string
+		wantData map[string]any
+	}{
+		{name: "request", mode: "request", actor: "alice", wantPath: "/friend/add_friend",
+			wantData: map[string]any{"fromUserID": "alice", "toUserID": "bob"}},
+		{name: "self request", mode: "request", actor: "bob"},
+		{name: "reverse block", mode: "request", actor: "alice", blocked: true},
+		{name: "sender cannot decide", mode: "respond", actor: "alice", pending: true},
+		{name: "no pending invitation", mode: "respond", actor: "bob"},
+		{name: "recipient accepts", mode: "respond", actor: "bob", pending: true, accept: true,
+			wantPath: "/friend/add_friend_response",
+			wantData: map[string]any{"fromUserID": "alice", "toUserID": "bob", "handleResult": float64(1)}},
+		{name: "recipient declines", mode: "respond", actor: "bob", pending: true,
+			wantPath: "/friend/add_friend_response",
+			wantData: map[string]any{"fromUserID": "alice", "toUserID": "bob", "handleResult": float64(-1)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var changed string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if r.Header.Get("token") != "fixture-admin" || r.Header.Get("operationID") == "" {
+					t.Error("missing upstream transport headers")
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				var data any
+				switch r.URL.Path {
+				case "/friend/is_black":
+					data = map[string]bool{"inUser1Blacks": tc.blocked && payload["userID1"] == "bob"}
+				case "/friend/get_designated_friend_apply":
+					requests := []FriendApplication{}
+					if tc.pending {
+						requests = append(requests, FriendApplication{FromUserID: "alice", ToUserID: "bob"})
+					}
+					data = map[string]any{"friendRequests": requests}
+				default:
+					changed = r.URL.Path
+					if changed != tc.wantPath || !reflect.DeepEqual(payload, tc.wantData) {
+						t.Errorf("unexpected mutation: %s %#v", changed, payload)
+					}
+				}
+				if err := json.NewEncoder(w).Encode(map[string]any{"errCode": 0, "data": data}); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			client, err := NewHTTPClient(server.URL, "fixture-admin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.mode == "request" {
+				err = client.RequestFriend(ctx, tc.actor, "bob")
+			} else {
+				err = client.RespondToFriend(ctx, tc.actor, "alice", "bob", tc.accept)
+			}
+			if tc.wantPath == "" {
+				if !errors.Is(err, ErrFriendRequestUnavailable) || changed != "" {
+					t.Fatalf("unexpected outcome: mutation=%q error=%v", changed, err)
+				}
+			} else if err != nil || changed != tc.wantPath {
+				t.Fatalf("expected mutation %q, got %q, error=%v", tc.wantPath, changed, err)
+			}
+		})
+	}
+}
