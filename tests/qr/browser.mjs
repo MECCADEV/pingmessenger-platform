@@ -64,3 +64,11 @@ assert.equal((await api.pollQr(issued.id)).state,'approved')
 assert.equal((await api.exchangeQr(issued.id)).completed,true)
 assert.equal(signedIn(await api.session()).displayName,'fixture')
 console.log('PASS PC createApi / qrDetails / poll / exchange / signedIn')
+
+if(process.env.QR_SHARED_SESSION_TEST==='1'){
+ const cookie='__Host-pingchat-web-session='+process.env.QR_LEGACY_COOKIE
+ assert.equal((await web('GET','/session',cookie)).data.user.displayName,'fixture')
+ await web('DELETE','/session',cookie,204)
+ await web('GET','/session',cookie,401)
+ console.log('PASS pre-migration MyPing session remains valid and can log out')
+}
