@@ -109,6 +109,13 @@ func (r *Repository) CommunityRole(ctx context.Context, communityID, userID stri
 }
 
 func (r *Repository) Create(ctx context.Context, creator string, typ ContextType, contextID, passwordHash string) (*Call, error) {
+	return r.CreateWithMedia(ctx, creator, typ, contextID, passwordHash, "")
+}
+
+func (r *Repository) CreateWithMedia(ctx context.Context, creator string, typ ContextType, contextID, passwordHash, media string) (*Call, error) {
+	if media != "" && (typ != Direct || (media != "voice" && media != "video")) {
+		return nil, ErrConflict
+	}
 	if typ != Direct && typ != Group && typ != Community {
 		return nil, fmt.Errorf("invalid call context")
 	}
@@ -129,6 +136,11 @@ func (r *Repository) Create(ctx context.Context, creator string, typ ContextType
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO video_call_participants(call_id,user_id,state) VALUES($1,$2,'left')`, call.ID, creator); err != nil {
 		return nil, err
+	}
+	if media != "" {
+		if err = insertEvent(ctx, tx, call.ID, "call.direct_media", map[string]any{"kind": media}); err != nil {
+			return nil, err
+		}
 	}
 	if err = enqueueCallInvites(ctx, tx, call); err != nil {
 		return nil, err

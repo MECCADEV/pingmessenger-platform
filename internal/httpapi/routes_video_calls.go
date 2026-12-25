@@ -22,6 +22,7 @@ import (
 )
 
 type createVideoCallInput struct {
+	MediaKind   string `json:"media_kind,omitempty" validate:"omitempty,oneof=voice video"`
 	ContextType string `json:"context_type" validate:"required,oneof=direct group community"`
 	ContextID   string `json:"context_id" validate:"required,min=1,max=256"`
 	Password    string `json:"password,omitempty" validate:"omitempty,min=8,max=72"`
@@ -53,6 +54,8 @@ func (a *API) registerVideoCallRoutes(r *router.Router) {
 	r.POST("/v1/calls/livekit/webhook", a.liveKitWebhook)
 	r.POST("/v1/calls", a.createVideoCall)
 	r.GET("/v1/calls", a.listVideoCalls)
+	r.GET("/v1/calls/direct/incoming", a.incomingDirectCalls)
+	r.POST("/v1/calls/{callID}/decline", a.declineDirectCall)
 	r.GET("/v1/calls/{callID}", a.getVideoCall)
 	r.GET("/v1/calls/{callID}/ws", a.videoCallWebSocket)
 	r.POST("/v1/calls/{callID}/join", a.joinVideoCall)
@@ -174,7 +177,11 @@ func (a *API) createVideoCall(ctx *fasthttp.RequestCtx) {
 		}
 		hash = string(encoded)
 	}
-	call, err := a.videoCalls.Create(context.Background(), userID, typ, strings.TrimSpace(req.ContextID), hash)
+	if req.MediaKind != "" && typ != calls.Direct {
+		writeJSON(ctx, http.StatusUnprocessableEntity, map[string]string{"error": "media kind requires a direct call"})
+		return
+	}
+	call, err := a.videoCalls.CreateWithMedia(context.Background(), userID, typ, strings.TrimSpace(req.ContextID), hash, req.MediaKind)
 	if err != nil {
 		a.writeCallError(ctx, err)
 		return
@@ -659,6 +666,17 @@ func (a *API) contextMember(ctx *fasthttp.RequestCtx, typ calls.ContextType, id,
 			writeJSON(ctx, http.StatusForbidden, map[string]string{"error": "direct call requires an existing chat contact"})
 			return false
 		}
+		for _, pair := range [][2]string{{userID, peerID}, {peerID, userID}} {
+			blocked, err := a.storyOwnerBlocked(context.Background(), pair[0], pair[1])
+			if err != nil {
+				writeJSON(ctx, http.StatusBadGateway, map[string]string{"error": "cannot verify call permissions"})
+				return false
+			}
+			if blocked {
+				writeJSON(ctx, http.StatusForbidden, map[string]string{"error": "direct call not permitted"})
+				return false
+			}
+		}
 		return true
 	case calls.Group:
 		openID, err := a.users.OpenIMUserID(context.Background(), userID)
@@ -757,7 +775,9 @@ func (a *API) canReviewCall(call *calls.Call, userID string) bool {
 	switch call.ContextType {
 	case calls.Group:
 		openID, err := a.users.OpenIMUserID(context.Background(), userID)
-		if err != nil { return false }
+		if err != nil {
+			return false
+		}
 		role, member, err := a.openIM.GetGroupMemberRole(context.Background(), call.ContextID, openID)
 		return err == nil && member && isChannelAdminRole(role)
 	case calls.Community:

@@ -13,7 +13,7 @@ func TestDocumentCoversRuntimeRoutes(t *testing.T) {
 	if doc.OpenAPI != "3.1.0" {
 		t.Fatalf("OpenAPI version = %q", doc.OpenAPI)
 	}
-	if doc.Info.Version != "0.18.0" {
+	if doc.Info.Version != "0.19.0" {
 		t.Fatalf("API version = %q", doc.Info.Version)
 	}
 	for _, path := range []string{
@@ -25,7 +25,7 @@ func TestDocumentCoversRuntimeRoutes(t *testing.T) {
 		"/v1/reports", "/v1/admin/session", "/v1/admin/reports", "/v1/admin/reports/summary", "/v1/admin/reports/{reportID}",
 		"/v1/conversations/{conversationID}/payments", "/v1/conversations/{conversationID}/payments/ws",
 		"/v1/payments/{paymentID}/chain",
-		"/v1/stories", "/v1/stories/{storyID}", "/v1/stories/{storyID}/view", "/v1/stories/{storyID}/views", "/v1/stories/ws",
+		"/v1/calls/direct/incoming", "/v1/calls/{callID}/decline", "/v1/social/shorts", "/v1/social/shorts/{shortID}", "/v1/social/shorts/{shortID}/media", "/v1/stories", "/v1/stories/{storyID}", "/v1/stories/{storyID}/view", "/v1/stories/{storyID}/views", "/v1/stories/ws",
 		"/v1/documents", "/v1/documents/{documentID}",
 		"/v1/channels", "/v1/channels/search", "/v1/channels/{channelID}", "/v1/channels/by-openim-group/{groupID}", "/v1/channels/{channelID}/photo", "/v1/channels/{channelID}/posts/{messageID}/like", "/v1/channels/{channelID}/pins", "/v1/channels/{channelID}/pins/{messageID}",
 	} {

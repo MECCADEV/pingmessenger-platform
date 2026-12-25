@@ -40,6 +40,7 @@ import (
 )
 
 type API struct {
+	shortsDB                *pgxpool.Pool
 	db                      Pinger
 	openIM                  openim.Client
 	payments                *payments.Service
@@ -164,7 +165,7 @@ func New(pool *pgxpool.Pool, openIM openim.Client, email notify.EmailSender, sms
 }
 
 func NewWithDocuments(pool *pgxpool.Pool, openIM openim.Client, email notify.EmailSender, sms notify.SMSSender, otpSecret string, tokens *auth.TokenManager, deviceTokenCipher *auth.DeviceTokenCipher, objects, documentObjects storage.ObjectStore, assetBase, paymentEventSecret string, documentPolicy documents.Policy) *API {
-	return &API{db: pool, openIM: openIM, payments: payments.NewService(payments.NewRepository(pool)), disappearing: disappearing.NewService(disappearing.NewRepository(pool)), timers: timers.NewRepository(pool), users: auth.NewUserRepository(pool), email: email, sms: sms, otpSecret: otpSecret, tokens: tokens, deviceTokenCipher: deviceTokenCipher, objects: objects, documentObjects: documentObjects, assetBase: assetBase, paymentEventSecret: paymentEventSecret, termsRequiredVersion: defaultTermsRequiredVersion, stories: stories.NewRepository(pool), notificationPreferences: notifications.NewRepository(pool), documents: documents.NewRepository(pool), reports: reports.NewRepository(pool), channels: channelstore.NewRepository(pool), videoCalls: calls.NewRepository(pool), documentPolicy: documentPolicy, storySubs: make(map[string]map[*storySubscription]struct{}), storyURLs: make(map[string]storyURLCacheEntry), validate: validator.New(), limiter: ratelimit.NewLocal()}
+	return &API{shortsDB: pool, db: pool, openIM: openIM, payments: payments.NewService(payments.NewRepository(pool)), disappearing: disappearing.NewService(disappearing.NewRepository(pool)), timers: timers.NewRepository(pool), users: auth.NewUserRepository(pool), email: email, sms: sms, otpSecret: otpSecret, tokens: tokens, deviceTokenCipher: deviceTokenCipher, objects: objects, documentObjects: documentObjects, assetBase: assetBase, paymentEventSecret: paymentEventSecret, termsRequiredVersion: defaultTermsRequiredVersion, stories: stories.NewRepository(pool), notificationPreferences: notifications.NewRepository(pool), documents: documents.NewRepository(pool), reports: reports.NewRepository(pool), channels: channelstore.NewRepository(pool), videoCalls: calls.NewRepository(pool), documentPolicy: documentPolicy, storySubs: make(map[string]map[*storySubscription]struct{}), storyURLs: make(map[string]storyURLCacheEntry), validate: validator.New(), limiter: ratelimit.NewLocal()}
 }
 
 // ConfigureRateLimiter replaces the development-local limiter with the shared
@@ -214,6 +215,7 @@ func (a *API) Router() fasthttp.RequestHandler {
 	a.registerPaymentRoutes(r)
 	a.registerDisappearingRoutes(r)
 	a.registerStoryRoutes(r)
+	a.registerShortRoutes(r)
 	a.registerDocumentRoutes(r)
 	a.registerChannelRoutes(r)
 	a.registerNotificationRoutes(r)
