@@ -132,6 +132,8 @@ type GetUserTokenResponse struct {
 }
 
 type SendCustomMessageRequest struct {
+	// The send endpoint does not support a caller-defined idempotency key.
+	SingleAttempt   bool
 	SendID          string
 	RecvID          string
 	Content         map[string]any

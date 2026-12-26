@@ -356,7 +356,11 @@ func (a *API) refresh(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	session, err := a.users.RotateRefresh(context.Background(), a.tokens.Hash(req.RefreshToken), nextHash, time.Now().Add(a.tokens.RefreshTTL()))
-	if err != nil {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(ctx, http.StatusServiceUnavailable, map[string]string{"error": "session temporarily unavailable"})
+		return
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(ctx, http.StatusUnauthorized, map[string]string{"error": "invalid refresh token"})
 		return
 	}

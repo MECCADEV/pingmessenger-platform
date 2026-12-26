@@ -142,7 +142,7 @@ func (r *Repository) CreateWithMedia(ctx context.Context, creator string, typ Co
 			return nil, err
 		}
 	}
-	if err = enqueueCallInvites(ctx, tx, call); err != nil {
+	if err = enqueueCallInvites(ctx, tx, call, media); err != nil {
 		return nil, err
 	}
 	if err = insertEvent(ctx, tx, call.ID, "call.created", map[string]any{"created_by": creator, "context_type": typ, "context_id": contextID}); err != nil {
@@ -154,9 +154,13 @@ func (r *Repository) CreateWithMedia(ctx context.Context, creator string, typ Co
 	return call, nil
 }
 
-func enqueueCallInvites(ctx context.Context, tx pgx.Tx, call *Call) error {
+func enqueueCallInvites(ctx context.Context, tx pgx.Tx, call *Call, media string) error {
 	var mode string
-	err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT call_notifications::text FROM call_policies WHERE context_type=$1 AND context_id=$2),'deny_all')`, call.ContextType, call.ContextID).Scan(&mode)
+	fallback := "deny_all"
+	if call.ContextType == Direct && media != "" {
+		fallback = "allow_all"
+	}
+	err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT call_notifications::text FROM call_policies WHERE context_type=$1 AND context_id=$2),$3)`, call.ContextType, call.ContextID, fallback).Scan(&mode)
 	if err != nil || mode != "allow_all" {
 		return err
 	}
@@ -166,6 +170,12 @@ func enqueueCallInvites(ctx context.Context, tx pgx.Tx, call *Call) error {
 	}
 	switch call.ContextType {
 	case Direct:
+		if media != "" {
+			data, err = json.Marshal(map[string]any{"call_id": call.ID, "kind": media})
+			if err != nil {
+				return err
+			}
+		}
 		for _, recipient := range strings.Split(call.ContextID, ":") {
 			if recipient == call.CreatedBy {
 				continue
@@ -261,6 +271,18 @@ func (r *Repository) Join(ctx context.Context, callID, userID string, passwordOK
 		return nil, err
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
+		if call.ContextType == Direct && userID != call.CreatedBy {
+			var expired bool
+			err = tx.QueryRow(ctx, `SELECT created_at + interval '60 seconds' <= clock_timestamp()
+				AND EXISTS (SELECT 1 FROM video_call_events WHERE call_id=$1 AND event_type='call.direct_media')
+				FROM video_calls WHERE id=$1`, callID).Scan(&expired)
+			if err != nil {
+				return nil, err
+			}
+			if expired {
+				return nil, ErrNotFound
+			}
+		}
 		var count int
 		if err = tx.QueryRow(ctx, `SELECT count(*) FROM video_call_participants WHERE call_id=$1 AND state='joined'`, callID).Scan(&count); err != nil {
 			return nil, err
@@ -768,7 +790,7 @@ func (r *Repository) ClaimPushBatch(ctx context.Context, limit int) ([]PushDeliv
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT o.id,o.call_id::text,c.created_by::text,c.context_type,c.context_id,COALESCE(o.user_id::text,''),COALESCE(o.recipient_group_id,''),o.payload,o.attempts FROM video_call_push_outbox o JOIN video_calls c ON c.id=o.call_id WHERE o.delivered_at IS NULL AND o.next_attempt_at<=now() AND (o.locked_until IS NULL OR o.locked_until<now()) ORDER BY o.id FOR UPDATE OF o SKIP LOCKED LIMIT $1`, limit)
+	rows, err := tx.Query(ctx, `SELECT o.id,o.call_id::text,c.created_by::text,c.context_type,c.context_id,COALESCE(o.user_id::text,''),COALESCE(o.recipient_group_id,''),o.payload,o.attempts FROM video_call_push_outbox o JOIN video_calls c ON c.id=o.call_id WHERE o.delivered_at IS NULL AND (c.context_type<>'direct' OR o.attempts<3) AND o.next_attempt_at<=now() AND (o.locked_until IS NULL OR o.locked_until<now()) ORDER BY o.id FOR UPDATE OF o SKIP LOCKED LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -791,10 +813,11 @@ func (r *Repository) ClaimPushBatch(ctx context.Context, limit int) ([]PushDeliv
 		return nil, err
 	}
 	rows.Close()
-	for _, item := range items {
-		if _, err = tx.Exec(ctx, `UPDATE video_call_push_outbox SET locked_until=now()+interval '45 seconds',attempts=attempts+1 WHERE id=$1`, item.ID); err != nil {
+	for i := range items {
+		if _, err = tx.Exec(ctx, `UPDATE video_call_push_outbox SET locked_until=now()+interval '45 seconds',attempts=attempts+1 WHERE id=$1`, items[i].ID); err != nil {
 			return nil, err
 		}
+		items[i].Attempts++
 	}
 	return items, tx.Commit(ctx)
 }

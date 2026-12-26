@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -276,6 +278,10 @@ func (c *HTTPClient) KickTokens(ctx context.Context, tokens []string) error {
 	}{Tokens: tokens}, nil)
 }
 
+// ErrMessageNotSent is limited to failures before the message request could
+// reach the server. A response timeout or a status code is not proof of that.
+var ErrMessageNotSent = errors.New("OpenIM message not sent")
+
 func (c *HTTPClient) SendCustomMessage(ctx context.Context, request *SendCustomMessageRequest) (*SendCustomMessageResponse, error) {
 	response := new(SendCustomMessageResponse)
 	payload := struct {
@@ -289,6 +295,24 @@ func (c *HTTPClient) SendCustomMessage(ctx context.Context, request *SendCustomM
 		OfflinePushInfo map[string]any `json:"offlinePushInfo,omitempty"`
 		Ex              string         `json:"ex,omitempty"`
 	}{RecvID: request.RecvID, SendID: request.SendID, Content: request.Content, ContentType: request.ContentType, SessionType: request.SessionType, SenderNickname: request.SenderNickname, NotOfflinePush: request.NotOfflinePush, OfflinePushInfo: request.OfflinePushInfo, Ex: request.Ex}
+	if request.SingleAttempt {
+		if err := c.ensureAdminToken(ctx); err != nil {
+			return nil, fmt.Errorf("%w: token unavailable", ErrMessageNotSent)
+		}
+		client := *c.http
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		if err := c.callWithClient(ctx, &client, "msg/send_msg", payload, response); err != nil {
+			var operation *net.OpError
+			if errors.As(err, &operation) && operation.Op == "dial" {
+				return nil, fmt.Errorf("%w: dial failed", ErrMessageNotSent)
+			}
+			return nil, err
+		}
+		if response.ServerMsgID == "" && response.ClientMsgID == "" {
+			return nil, errors.New("OpenIM message acceptance unconfirmed")
+		}
+		return response, nil
+	}
 	if err := c.call(ctx, "msg/send_msg", payload, response); err != nil {
 		return nil, err
 	}
@@ -448,6 +472,10 @@ func (c *HTTPClient) call(ctx context.Context, operation string, request, respon
 }
 
 func (c *HTTPClient) callOnce(ctx context.Context, operation string, request, response any) error {
+	return c.callWithClient(ctx, c.http, operation, request, response)
+}
+
+func (c *HTTPClient) callWithClient(ctx context.Context, client *http.Client, operation string, request, response any) error {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return fmt.Errorf("marshal OpenIM request: %w", err)
@@ -471,7 +499,7 @@ func (c *HTTPClient) callOnce(ctx context.Context, operation string, request, re
 		// "token"; it does not use HTTP Authorization/Bearer.
 		httpRequest.Header.Set("token", token)
 	}
-	httpResponse, err := c.http.Do(httpRequest)
+	httpResponse, err := client.Do(httpRequest)
 	if err != nil {
 		return fmt.Errorf("call OpenIM %s: %w", operation, err)
 	}

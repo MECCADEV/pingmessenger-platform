@@ -2,6 +2,7 @@ package openim
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +14,42 @@ import (
 	"google.golang.org/grpc"
 	"pingmessenger/internal/openim/conversationpb"
 )
+
+func TestSingleAttemptMessageDoesNotReplay(t *testing.T) {
+	for _, status := range []int{http.StatusBadGateway, http.StatusGatewayTimeout, http.StatusTemporaryRedirect, http.StatusOK} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			requests := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				w.Header().Set("Location", "/msg/send_msg")
+				w.WriteHeader(status)
+			}))
+			defer server.Close()
+			client, err := NewHTTPClientWithSharedSecret(server.URL, "", "fixture", "imAdmin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			client.token, client.tokenExpiry = "fixture", time.Now().Add(time.Hour)
+			_, err = client.SendCustomMessage(context.Background(), &SendCustomMessageRequest{SingleAttempt: true})
+			if err == nil || errors.Is(err, ErrMessageNotSent) || requests != 1 {
+				t.Fatalf("ambiguous send: requests=%d err=%v", requests, err)
+			}
+		})
+	}
+}
+
+func TestSingleAttemptMessageDialFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.Close()
+	client, err := NewHTTPClient(server.URL, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.SendCustomMessage(context.Background(), &SendCustomMessageRequest{SingleAttempt: true})
+	if !errors.Is(err, ErrMessageNotSent) {
+		t.Fatalf("expected pre-dispatch failure: %v", err)
+	}
+}
 
 func TestSharedClientRefreshesRejectedAdminToken(t *testing.T) {
 	adminRequests := 0

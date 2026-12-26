@@ -48,6 +48,8 @@ type permissionReviewInput struct {
 }
 
 func (a *API) registerVideoCallRoutes(r *router.Router) {
+	r.GET("/v1/communities", a.myCommunities)
+	r.GET("/v1/communities/{communityID}", a.myCommunities)
 	r.POST("/v1/communities", a.createCallCommunity)
 	r.PUT("/v1/communities/{communityID}/members", a.putCallCommunityMember)
 	r.DELETE("/v1/communities/{communityID}/members/{userID}", a.deleteCallCommunityMember)

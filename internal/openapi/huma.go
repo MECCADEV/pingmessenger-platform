@@ -983,6 +983,10 @@ func newDocument() (*DocumentModel, error) {
 	unlikeChannelPost := operation(http.MethodDelete, "/v1/channels/{channelID}/posts/{messageID}/like", "unlikeChannelPost", "Channels", "Remove the authenticated channel member's Like from a post.", 200, bearer)
 	unlikeChannelPost.Errors = append(unlikeChannelPost.Errors, http.StatusForbidden, http.StatusNotFound, http.StatusBadGateway)
 	register[channelPostLikeInput, channelPostLikeOutput](api, unlikeChannelPost)
+	register[struct{}, myCommunityListOutput](api, operation(http.MethodGet, "/v1/communities", "listMyCommunities", "Communities", "List the authenticated user's memberships.", 200, bearer))
+	register[communityDetailInput, myCommunityOutput](api, operation(http.MethodGet, "/v1/communities/{communityID}", "getMyCommunity", "Communities", "Retrieve a community only for a current member.", 200, bearer))
+	register[struct{}, myPingListOutput](api, operation(http.MethodGet, "/v1/pings/mine", "listMyPings", "Pings", "List the authenticated user's unexpired pings.", 200, bearer))
+	register[myPingCreateInput, myPingOutput](api, operation(http.MethodPost, "/v1/pings", "createMyPing", "Pings", "Store a time-limited ping for its owner.", 201, bearer))
 	register[communityCreateInput, communityOutput](api, operation(http.MethodPost, "/v1/communities", "createCallCommunity", "Communities", "Create the server-authoritative community record used for call membership and moderator policy.", 201, bearer))
 	register[communityMemberInput, statusOutput](api, operation(http.MethodPut, "/v1/communities/{communityID}/members", "putCallCommunityMember", "Communities", "Add or update a community member role. Only owners/admins may change roles; members and roles are verified server-side for calls.", 200, bearer))
 	register[communityMemberPathInput, emptyOutput](api, operation(http.MethodDelete, "/v1/communities/{communityID}/members/{userID}", "deleteCallCommunityMember", "Communities", "Remove a community member. Owners/admins only; owner membership cannot be removed through this route.", 204, bearer))
@@ -1304,6 +1308,40 @@ type channelPostLikeInput struct {
 }
 type channelPostLikeOutput struct {
 	Body channels.LikeSummary
+}
+
+type communityDetailInput struct {
+	CommunityID string `path:"communityID" format:"uuid"`
+}
+type myCommunity struct {
+	ID   string `json:"community_id" format:"uuid"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+type myCommunityOutput struct{ Body myCommunity }
+type myCommunityListOutput struct {
+	Body struct {
+		Communities []myCommunity `json:"communities"`
+	}
+}
+type myPingCreateInput struct {
+	Body struct {
+		Title       string `json:"title" minLength:"1" maxLength:"40"`
+		Description string `json:"description" minLength:"1" maxLength:"200"`
+		Hours       int    `json:"expiry_hours" minimum:"1" maximum:"24"`
+	}
+}
+type myPing struct {
+	ID          string `json:"id" format:"uuid"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	ExpiresAt   string `json:"expires_at" format:"date-time"`
+}
+type myPingOutput struct{ Body myPing }
+type myPingListOutput struct {
+	Body struct {
+		Pings []myPing `json:"pings"`
+	}
 }
 
 type communityCreateBody struct {

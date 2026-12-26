@@ -113,6 +113,14 @@ func (a *API) RunCallPushDelivery(ctx context.Context) {
 			}
 			for _, item := range items {
 				deliveryErr := a.sendCallPush(ctx, item)
+				if item.ContextType == calls.Direct && deliveryErr != nil && item.Attempts >= 3 {
+					log.Printf("direct call push attempts exhausted, outbox id=%d", item.ID)
+					continue
+				}
+				if errors.Is(deliveryErr, errDirectPushUnconfirmed) {
+					log.Printf("direct call push delivery unconfirmed, outbox id=%d", item.ID)
+					continue
+				}
 				if finishErr := a.videoCalls.FinishPush(ctx, item.ID, deliveryErr); finishErr != nil {
 					log.Printf("finish call push outbox id=%d: %v", item.ID, finishErr)
 				}
@@ -124,6 +132,9 @@ func (a *API) RunCallPushDelivery(ctx context.Context) {
 func (a *API) sendCallPush(ctx context.Context, item calls.PushDelivery) error {
 	if a.openIM == nil {
 		return fmt.Errorf("OpenIM client is not configured")
+	}
+	if item.ContextType == calls.Direct {
+		return a.sendDirectCallPush(ctx, item)
 	}
 	sender, err := a.users.OpenIMUserID(ctx, item.CreatorID)
 	if err != nil || sender == "" {
@@ -220,6 +231,8 @@ func (a *API) Router() fasthttp.RequestHandler {
 	a.registerChannelRoutes(r)
 	a.registerNotificationRoutes(r)
 	a.registerVideoCallRoutes(r)
+	r.GET("/v1/pings/mine", a.myPings)
+	r.POST("/v1/pings", a.createMyPing)
 	a.registerReportRoutes(r)
 	return r.Handler
 }

@@ -73,4 +73,24 @@ func TestDirectInvitationLifecycle(t *testing.T) {
 	if err := repo.End(ctx, video.ID, owner); err != nil {
 		t.Fatal(err)
 	}
+	for _, reason := range []string{"cancelled", "expired"} {
+		room, err := repo.CreateWithMedia(ctx, owner, Direct, peer, "", "voice")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reason == "cancelled" {
+			if err := repo.End(ctx, room.ID, owner); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := pool.Exec(ctx, "UPDATE video_calls SET created_at=now()-interval '61 seconds' WHERE id=$1", room.ID); err != nil {
+			t.Fatal(err)
+		}
+		items, err := repo.PendingDirect(ctx, peer)
+		if err != nil || len(items) != 0 {
+			t.Fatalf("%s call appeared on reconnect: %v %v", reason, items, err)
+		}
+		if _, err := repo.Join(ctx, room.ID, peer, true, 2, 0, false); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("%s call admitted a late recipient: %v", reason, err)
+		}
+	}
 }
