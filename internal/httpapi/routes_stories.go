@@ -35,6 +35,11 @@ func (a *API) registerStoryRoutes(r *router.Router) {
 	r.POST("/v1/stories", a.createStory)
 	r.DELETE("/v1/stories/{storyID}", a.deleteStory)
 	r.GET("/v1/stories/{storyID}/media", a.downloadStoryMedia)
+	r.GET("/v1/stories/{storyID}/photos", a.readMomentPhotos)
+	r.GET("/v1/stories/{storyID}/comments", a.momentInteraction)
+	r.POST("/v1/stories/{storyID}/comments", a.momentInteraction)
+	r.PUT("/v1/stories/{storyID}/like", a.momentInteraction)
+	r.DELETE("/v1/stories/{storyID}/like", a.momentInteraction)
 	r.POST("/v1/stories/{storyID}/view", a.viewStory)
 	r.GET("/v1/stories/{storyID}/views", a.listStoryViews)
 	r.GET("/v1/stories/ws", a.storyWebSocket)
@@ -122,7 +127,7 @@ func (a *API) createStory(ctx *fasthttp.RequestCtx) {
 			writeJSON(ctx, http.StatusUnprocessableEntity, map[string]string{"error": "media must be an image or video"})
 			return
 		}
-		if statusType != "" && statusType != string(mediaType) {
+		if statusType != "" && statusType != string(mediaType) && !(statusType == "album" && mediaType == stories.MediaImage) {
 			writeJSON(ctx, http.StatusUnprocessableEntity, map[string]string{"error": "type does not match media"})
 			return
 		}
@@ -139,6 +144,11 @@ func (a *API) createStory(ctx *fasthttp.RequestCtx) {
 		}
 	} else if statusType != string(stories.MediaText) {
 		writeJSON(ctx, http.StatusUnprocessableEntity, map[string]string{"error": "media is required unless type=text"})
+		return
+	}
+	photos, ok := momentPhotos(form, contentType, data)
+	if !ok || (statusType == "album") != (len(photos) > 0) {
+		writeJSON(ctx, 422, map[string]string{"error": "invalid moment photos"})
 		return
 	}
 	caption := strings.TrimSpace(firstForm(form.Value, "caption"))
@@ -194,6 +204,9 @@ func (a *API) createStory(ctx *fasthttp.RequestCtx) {
 	var requestHash string
 	if idempotencyKey != "" {
 		requestHash, err = hashStoryCreateRequest(string(mediaType), contentType, data, caption, textContent, backgroundColor, visibility, ids, int64(expires/time.Second))
+		if len(photos) > 0 {
+			requestHash = momentPhotoHash(requestHash, photos)
+		}
 		if err != nil {
 			writeJSON(ctx, http.StatusInternalServerError, map[string]string{"error": "could not fingerprint story request"})
 			return
@@ -300,7 +313,7 @@ func (a *API) createStory(ctx *fasthttp.RequestCtx) {
 			return
 		}
 	}
-	story, created, err := a.stories.CreateIdempotent(context.Background(), stories.CreateParams{OwnerID: userID, MediaType: string(mediaType), StorageKey: key, MediaURL: "", ContentType: contentType, ByteSize: int64(len(data)), Caption: caption, Text: textContent, BackgroundColor: backgroundColor, Visibility: visibility, ExpiresAt: time.Now().Add(expires), Recipients: recipients, VisibilityUsers: ids, IdempotencyKey: idempotencyKey, RequestHash: requestHash})
+	story, created, err := a.stories.CreateIdempotent(context.Background(), stories.CreateParams{ExtraPhotos: photos, OwnerID: userID, MediaType: string(mediaType), StorageKey: key, MediaURL: "", ContentType: contentType, ByteSize: int64(len(data)), Caption: caption, Text: textContent, BackgroundColor: backgroundColor, Visibility: visibility, ExpiresAt: time.Now().Add(expires), Recipients: recipients, VisibilityUsers: ids, IdempotencyKey: idempotencyKey, RequestHash: requestHash})
 	if err != nil {
 		if hasMedia {
 			_ = a.objects.Delete(context.Background(), key)

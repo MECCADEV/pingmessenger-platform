@@ -31,6 +31,7 @@ type Repository struct{ pool *pgxpool.Pool }
 func NewRepository(pool *pgxpool.Pool) *Repository { return &Repository{pool: pool} }
 
 type CreateParams struct {
+	ExtraPhotos                                                                                       [][]byte
 	OwnerID, MediaType, StorageKey, MediaURL, ContentType, Caption, Text, BackgroundColor, Visibility string
 	IdempotencyKey, RequestHash                                                                       string
 	ByteSize                                                                                          int64
@@ -166,6 +167,11 @@ func (r *Repository) CreateIdempotent(ctx context.Context, p CreateParams) (*Sto
 		return nil, false, err
 	}
 	s.StorageKey = p.StorageKey
+	for i, photo := range p.ExtraPhotos {
+		if _, err = tx.Exec(ctx, "INSERT INTO moment_photos(story_id,position,photo) VALUES($1,$2,$3)", s.ID, i+1, photo); err != nil {
+			return nil, false, err
+		}
+	}
 	if p.IdempotencyKey != "" {
 		if _, err = tx.Exec(ctx, `INSERT INTO story_create_idempotency(owner_id,idempotency_key,request_hash,story_id,retain_until) VALUES ($1,$2,$3,$4,now()+($5 * interval '1 second'))`, p.OwnerID, p.IdempotencyKey, p.RequestHash, s.ID, int64(StoryCreateIdempotencyRetention.Seconds())); err != nil {
 			return nil, false, err

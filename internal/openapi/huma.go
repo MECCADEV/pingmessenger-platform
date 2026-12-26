@@ -518,17 +518,63 @@ type story struct {
 	DeletedAt       *string `json:"deleted_at,omitempty" format:"date-time"`
 	CreatedAt       string  `json:"created_at" format:"date-time"`
 }
+type momentPhotoOutput struct {
+	Body struct {
+		Photos []string `json:"photos" doc:"Ordered base64 JPEGs following the primary photo."`
+	}
+}
+type momentCommentInput struct {
+	StoryID        string `path:"storyID" format:"uuid"`
+	IdempotencyKey string `header:"Idempotency-Key" format:"uuid" required:"true"`
+	Body           struct {
+		Body string `json:"body" minLength:"1" maxLength:"300"`
+	}
+}
+type momentCommentOutput struct {
+	Body struct {
+		ID string `json:"id"`
+	}
+}
+type momentCommentItem struct {
+	ID     string `json:"id"`
+	Author string `json:"author"`
+	Body   string `json:"body"`
+	Mine   bool   `json:"mine"`
+}
+type partialPingItem struct {
+	ID   string `json:"openim_user_id"`
+	Name string `json:"nickname"`
+	Ping string `json:"ping_id"`
+}
+type momentReactionsOutput struct {
+	Body struct {
+		Liked    bool                `json:"liked"`
+		Likes    []string            `json:"likes"`
+		Comments []momentCommentItem `json:"comments"`
+	}
+}
+type partialPingInput struct {
+	Body struct {
+		Query string `json:"query" pattern:"^[0-9]{6,11}$"`
+	}
+}
+type partialPingOutput struct {
+	Body struct {
+		Results []partialPingItem `json:"results"`
+	}
+}
 type storyCreateInput struct {
 	IdempotencyKey string `header:"Idempotency-Key" maxLength:"128" doc:"Optional owner-scoped key for safe retry of the same logical story create. Use 1–128 visible non-whitespace ASCII characters; retained for 30 days."`
 	RawBody        huma.MultipartFormFiles[struct {
-		Media            huma.FormFile `form:"media" contentType:"image/*,video/*"`
-		Type             string        `form:"type" enum:"image,video,text"`
-		Text             string        `form:"text" maxLength:"700"`
-		BackgroundColor  string        `form:"background_color" pattern:"^#[0-9A-Fa-f]{6}$"`
-		Caption          string        `form:"caption" maxLength:"4096"`
-		Visibility       string        `form:"visibility" enum:"contacts,allow,exclude"`
-		UserIDs          string        `form:"user_ids" doc:"JSON array or comma-separated Platform account UUIDs for selected visibility. These are not OpenIM IDs; resolve OpenIM friend IDs through GET /v1/friends fields openim_user_id and user_id."`
-		ExpiresInSeconds int           `form:"expires_in_seconds" minimum:"60" maximum:"604800"`
+		Photos           []huma.FormFile `form:"photos" contentType:"image/jpeg" doc:"Up to eight additional JPEGs in display order, 1 MiB per photo including the primary."`
+		Media            huma.FormFile   `form:"media" contentType:"image/*,video/*"`
+		Type             string          `form:"type" enum:"image,video,text,album"`
+		Text             string          `form:"text" maxLength:"700"`
+		BackgroundColor  string          `form:"background_color" pattern:"^#[0-9A-Fa-f]{6}$"`
+		Caption          string          `form:"caption" maxLength:"4096"`
+		Visibility       string          `form:"visibility" enum:"contacts,allow,exclude"`
+		UserIDs          string          `form:"user_ids" doc:"JSON array or comma-separated Platform account UUIDs for selected visibility. These are not OpenIM IDs; resolve OpenIM friend IDs through GET /v1/friends fields openim_user_id and user_id."`
+		ExpiresInSeconds int             `form:"expires_in_seconds" minimum:"60" maximum:"604800"`
 	}]
 }
 type storyCreateOutput struct {
@@ -1025,6 +1071,12 @@ func newDocument() (*DocumentModel, error) {
 	storyCreate.MaxBodyBytes = 10 << 20
 	storyCreate.Errors = append(storyCreate.Errors, http.StatusConflict, http.StatusGone, http.StatusTooManyRequests)
 	register[storyCreateInput, storyCreateOutput](api, storyCreate)
+	register[storyViewsInput, momentPhotoOutput](api, operation(http.MethodGet, "/v1/stories/{storyID}/photos", "momentPhotos", "Stories", "Read additional photos of a visible active story.", 200, bearer))
+	register[storyViewsInput, momentReactionsOutput](api, operation(http.MethodGet, "/v1/stories/{storyID}/comments", "momentReactions", "Stories", "Read visible likes and comments.", 200, bearer))
+	register[momentCommentInput, momentCommentOutput](api, operation(http.MethodPost, "/v1/stories/{storyID}/comments", "addMomentComment", "Stories", "Add a comment with a stable request UUID.", 201, bearer))
+	register[storyViewsInput, emptyOutput](api, operation(http.MethodPut, "/v1/stories/{storyID}/like", "likeMoment", "Stories", "Like a visible story.", 204, bearer))
+	register[storyViewsInput, emptyOutput](api, operation(http.MethodDelete, "/v1/stories/{storyID}/like", "unlikeMoment", "Stories", "Remove own like.", 204, bearer))
+	register[partialPingInput, partialPingOutput](api, operation(http.MethodPost, "/v1/friends/search-myping", "partialMyPing", "Friends", "Search by 6 to 11 digits, excluding blocked accounts and self.", 200, bearer))
 	register[storyDeleteInput, storyDeleteOutput](api, operation(http.MethodDelete, "/v1/stories/{storyID}", "deleteStory", "Stories", "Delete one of the authenticated user's stories.", 200, bearer))
 	storyMediaDownload := operation(http.MethodGet, "/v1/stories/{storyID}/media", "downloadStoryMedia", "Stories", "Stream the complete private story media object as the raw response body (not JSON or a redirect). The proxy URI has no signed-URL TTL; each request requires a valid signed-in bearer session and current recipient authorization, and returns 404 when the story owner blocked the caller. Persist story IDs, not event media_url values: those are temporary private S3 presigned bearer capabilities valid for 10 minutes and are not durable job credentials. No long-lived or signed-job media URL route is offered; a background worker must use this authenticated proxy only with a valid session. Missing, expired, deleted, non-recipient, and blocked-owner stories return 404. Content-Type is the stored object MIME type (image/* or video/*). The proxy does not implement byte ranges or conditional requests and does not set Cache-Control or other cache validators. When Redis is configured, limits are 120 requests per authenticated user and 600 per peer IP per minute; otherwise the process-local development limiter is used.", 200, bearer)
 	storyMediaDownload.Errors = append(storyMediaDownload.Errors, http.StatusNotFound, http.StatusNotImplemented, http.StatusBadGateway, http.StatusServiceUnavailable)

@@ -17,6 +17,7 @@ import (
 func (a *API) registerFriendRoutes(r *router.Router) {
 	r.POST("/v1/friends/discover-network", a.discoverNetwork)
 	r.POST("/v1/friends/search", a.searchFriends)
+	r.POST("/v1/friends/search-myping", a.partialMyPing)
 	r.GET("/v1/friends", a.listFriends)
 	r.GET("/v1/contacts/discovered", a.listDiscoveredContacts)
 	r.POST("/v1/contacts/discovered", a.addDiscoveredContacts)
