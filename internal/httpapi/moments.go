@@ -112,10 +112,14 @@ func (a *API) momentInteraction(req *fasthttp.RequestCtx) {
 }
 
 func (a *API) readMomentReactions(ctx context.Context, story, owner, user string) (momentReactions, error) {
+	return a.readSocialReactions(ctx, story, owner, user, `SELECT id::text,user_id,body,created_at FROM moment_comments WHERE story_id=$1
+ UNION ALL SELECT '',user_id,'',created_at FROM moment_likes WHERE story_id=$1`)
+}
+
+func (a *API) readSocialReactions(ctx context.Context, story, owner, user, query string) (momentReactions, error) {
 	out := momentReactions{Likes: []string{}, Comments: []momentComment{}}
 	rows, err := a.shortsDB.Query(ctx, `SELECT r.id,r.user_id,COALESCE(NULLIF(u.nickname,''),u.username),r.body
- FROM (SELECT id::text,user_id,body,created_at FROM moment_comments WHERE story_id=$1
- UNION ALL SELECT '',user_id,'',created_at FROM moment_likes WHERE story_id=$1) r
+ FROM (`+query+`) r
  JOIN users u ON u.id=r.user_id WHERE u.status='active' AND u.deleted_at IS NULL ORDER BY r.created_at DESC,r.id LIMIT 500`, story)
 	if err != nil {
 		return out, err

@@ -1045,15 +1045,22 @@ func newDocument() (*DocumentModel, error) {
 	register[callListInput, callListOutput](api, operation(http.MethodGet, "/v1/calls", "listVideoCalls", "Video Calls", "List calls for an authorized context. Direct context_id is the other account UUID; group context_id is the OpenIM group ID; community context_id is the platform community UUID.", 200, bearer))
 	register[struct{}, callListOutput](api, operation(http.MethodGet, "/v1/calls/direct/incoming", "incomingDirectCalls", "Video Calls", "List unexpired incoming direct calls for the authenticated recipient, including media kind and LiveKit origin.", 200, bearer))
 	register[callPathInput, emptyOutput](api, operation(http.MethodPost, "/v1/calls/{callID}/decline", "declineDirectCall", "Video Calls", "Decline an unanswered direct call as its intended recipient.", 204, bearer))
-	register[struct{}, callListOutput](api, operation(http.MethodGet, "/v1/social/shorts", "listShorts", "Shorts", "List up to 100 visible private or friends-only clips.", 200, bearer))
+	register[struct{}, callListOutput](api, operation(http.MethodGet, "/v1/social/shorts", "listShorts", "Shorts", "List up to 100 visible public, private or friends-only clips.", 200, bearer))
 	register[shortPathInput, callOutput](api, operation(http.MethodGet, "/v1/social/shorts/{shortID}", "getShort", "Shorts", "Get a visible clip.", 200, bearer))
 	shortMedia := operation(http.MethodGet, "/v1/social/shorts/{shortID}/media", "getShortMedia", "Shorts", "Fetch an authorized MP4 without redirects.", 200, bearer)
 	shortMedia.Responses = map[string]*huma.Response{"200": {Description: "MP4 bytes", Content: map[string]*huma.MediaType{"video/mp4": {Schema: &huma.Schema{Type: "string", Format: "binary"}}}}}
 	register[shortPathInput, struct{}](api, shortMedia)
-	shortPublish := operation(http.MethodPost, "/v1/social/shorts", "publishShort", "Shorts", "Publish a private or friends-only MP4 of up to 8 MiB using an owner-scoped UUIDv4 idempotency key.", 201, bearer)
+	shortPublish := operation(http.MethodPost, "/v1/social/shorts", "publishShort", "Shorts", "Publish a public, private or friends-only MP4 of up to 8 MiB using an owner-scoped UUIDv4 idempotency key.", 201, bearer)
 	shortPublish.MaxBodyBytes = 9 << 20
 	shortPublish.Errors = append(shortPublish.Errors, http.StatusConflict, http.StatusTooManyRequests)
 	register[shortPublishInput, callOutput](api, shortPublish)
+	register[shortPathInput, callOutput](api, operation(http.MethodGet, "/v1/social/shorts/{shortID}/comments", "shortReactions", "Shorts", "Get visible comments and like totals.", 200, bearer))
+	register[shortCommentInput, callOutput](api, operation(http.MethodPost, "/v1/social/shorts/{shortID}/comments", "addShortComment", "Shorts", "Add a comment to a visible clip.", 201, bearer))
+	register[shortPathInput, emptyOutput](api, operation(http.MethodPut, "/v1/social/shorts/{shortID}/like", "likeShort", "Shorts", "Like a visible clip.", 204, bearer))
+	register[shortPathInput, emptyOutput](api, operation(http.MethodDelete, "/v1/social/shorts/{shortID}/like", "unlikeShort", "Shorts", "Remove a like.", 204, bearer))
+	register[shortAudienceInput, emptyOutput](api, operation(http.MethodPut, "/v1/social/shorts/{shortID}/audience", "setShortAudience", "Shorts", "Change the owner's clip audience.", 204, bearer))
+	register[shortCommentPath, emptyOutput](api, operation(http.MethodDelete, "/v1/social/shorts/{shortID}/comments/{commentID}", "deleteShortComment", "Shorts", "Delete your own comment.", 204, bearer))
+	register[shortReportInput, emptyOutput](api, operation(http.MethodPost, "/v1/social/shorts/{shortID}/comments/{commentID}/report", "reportShortComment", "Shorts", "Report a visible comment.", 204, bearer))
 	register[callPathInput, callOutput](api, operation(http.MethodGet, "/v1/calls/{callID}", "getVideoCall", "Video Calls", "Get call state, policy, and current participant count for an authorized context member.", 200, bearer))
 	register[callPathInput, callWebSocketOutput](api, operation(http.MethodGet, "/v1/calls/{callID}/ws", "videoCallWebSocket", "Video Calls", "Receive versioned call and settings events. Use ?after=<event_id> to resume; fetch GET /v1/calls/{callID} for a snapshot after reconnect. Events are persisted before delivery and the database is polled across replicas.", 101, bearer))
 	register[callJoinInput, callJoinOutput](api, operation(http.MethodPost, "/v1/calls/{callID}/join", "joinVideoCall", "Video Calls", "Join an authorized call and receive a short-lived room-scoped LiveKit token. Capacity and call password are enforced server-side; video/screen-share limits create host approval requests.", 200, bearer))
@@ -1464,12 +1471,35 @@ type statusOutput struct{ Body map[string]string }
 type shortPathInput struct {
 	ShortID string `path:"shortID" format:"uuid"`
 }
+type shortCommentPath struct {
+	shortPathInput
+	CommentID string `path:"commentID" format:"uuid"`
+}
+type shortReportInput struct {
+	shortCommentPath
+	Body struct {
+		Reason string `json:"reason" enum:"other"`
+	}
+}
+type shortAudienceInput struct {
+	shortPathInput
+	Body struct {
+		Audience string `json:"audience" enum:"public,friends,private"`
+	}
+}
+type shortCommentInput struct {
+	shortPathInput
+	IdempotencyKey string `header:"Idempotency-Key" required:"true" format:"uuid"`
+	Body           struct {
+		Body string `json:"body" minLength:"1" maxLength:"300"`
+	}
+}
 type shortPublishInput struct {
 	IdempotencyKey string `header:"Idempotency-Key" required:"true" format:"uuid"`
 	RawBody        huma.MultipartFormFiles[struct {
 		Media    huma.FormFile `form:"media" contentType:"video/mp4" required:"true"`
 		Caption  string        `form:"caption" maxLength:"240"`
-		Audience string        `form:"audience" enum:"private,friends" required:"true"`
+		Audience string        `form:"audience" enum:"private,friends,public" required:"true"`
 	}]
 }
 type callCreateBody struct {

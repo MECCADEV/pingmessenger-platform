@@ -32,6 +32,13 @@ func (a *API) registerShortRoutes(r *router.Router) {
 	r.GET("/v1/social/shorts/{shortID}", a.readShorts)
 	r.GET("/v1/social/shorts/{shortID}/media", a.readShorts)
 	r.POST("/v1/social/shorts", a.publishShort)
+	r.GET("/v1/social/shorts/{shortID}/comments", a.shortInteraction)
+	r.POST("/v1/social/shorts/{shortID}/comments", a.shortInteraction)
+	r.PUT("/v1/social/shorts/{shortID}/like", a.shortInteraction)
+	r.DELETE("/v1/social/shorts/{shortID}/like", a.shortInteraction)
+	r.PUT("/v1/social/shorts/{shortID}/audience", a.shortInteraction)
+	r.DELETE("/v1/social/shorts/{shortID}/comments/{commentID}", a.shortInteraction)
+	r.POST("/v1/social/shorts/{shortID}/comments/{commentID}/report", a.shortInteraction)
 }
 
 func shortFailure(ctx *fasthttp.RequestCtx, status int) {
@@ -64,7 +71,7 @@ func (a *API) publishShort(ctx *fasthttp.RequestCtx) {
 	}
 	defer ctx.Request.RemoveMultipartFormFiles()
 	audience, caption := firstForm(form.Value, "audience"), firstForm(form.Value, "caption")
-	if (audience != "friends" && audience != "private") || !utf8.ValidString(caption) || utf8.RuneCountInString(caption) > 240 || strings.ContainsRune(caption, 0) || len(form.File["media"]) != 1 {
+	if !validShortAudience(audience) || !utf8.ValidString(caption) || utf8.RuneCountInString(caption) > 240 || strings.ContainsRune(caption, 0) || len(form.File["media"]) != 1 {
 		shortFailure(ctx, 422)
 		return
 	}
@@ -144,6 +151,49 @@ func (a *API) shortOwners(ctx context.Context, viewer string) ([]string, error) 
 	return owners, nil
 }
 
+func validShortAudience(value string) bool {
+	return value == "public" || value == "friends" || value == "private"
+}
+
+// Public clips are discoverable by signed-in non-friends. A missing identity
+// or an unavailable block check must never grant access.
+func (a *API) publicShortOwners(ctx context.Context, viewer, id string) ([]string, error) {
+	rows, err := a.shortsDB.Query(ctx, `SELECT s.owner_id::text FROM shorts s
+		JOIN users u ON u.id=s.owner_id WHERE u.status='active' AND s.audience='public'
+		AND ($1::text='' OR s.id::text=$1) ORDER BY s.created_at DESC,s.id LIMIT 100`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := map[string]bool{viewer: true}
+	var candidates []string
+	for rows.Next() {
+		var owner string
+		if err := rows.Scan(&owner); err != nil {
+			return nil, err
+		}
+		if !seen[owner] {
+			candidates = append(candidates, owner)
+			seen[owner] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	allowed := []string{}
+	for _, owner := range candidates {
+		blocked, err := a.storyOwnerBlocked(ctx, viewer, owner)
+		if err != nil || blocked {
+			continue
+		}
+		blocked, err = a.storyOwnerBlocked(ctx, owner, viewer)
+		if err == nil && !blocked {
+			allowed = append(allowed, owner)
+		}
+	}
+	return allowed, nil
+}
+
 func (a *API) readShorts(ctx *fasthttp.RequestCtx) {
 	user, _, ok := a.authenticated(ctx)
 	if !ok {
@@ -165,10 +215,15 @@ func (a *API) readShorts(ctx *fasthttp.RequestCtx) {
 		return
 	}
 	ctx.Response.Header.Set("Cache-Control", "private, no-store")
-	const visible = " FROM shorts s JOIN users u ON u.id=s.owner_id WHERE u.status='active' AND (s.owner_id=$1 OR (s.audience='friends' AND s.owner_id=ANY($2::uuid[]))) AND ($3::text='' OR s.id::text=$3)"
+	public, err := a.publicShortOwners(dbctx, user, id)
+	if err != nil {
+		shortFailure(ctx, 503)
+		return
+	}
+	const visible = " FROM shorts s JOIN users u ON u.id=s.owner_id WHERE u.status='active' AND (s.owner_id=$1 OR (s.audience='friends' AND s.owner_id=ANY($2::uuid[])) OR (s.audience='public' AND s.owner_id=ANY($4::uuid[]))) AND ($3::text='' OR s.id::text=$3)"
 	if strings.HasSuffix(string(ctx.Path()), "/media") {
 		var bytes []byte
-		err = a.shortsDB.QueryRow(dbctx, "SELECT s.media"+visible, user, owners, id).Scan(&bytes)
+		err = a.shortsDB.QueryRow(dbctx, "SELECT s.media"+visible, user, owners, id, public).Scan(&bytes)
 		if errors.Is(err, pgx.ErrNoRows) {
 			shortFailure(ctx, 404)
 			return
@@ -181,7 +236,7 @@ func (a *API) readShorts(ctx *fasthttp.RequestCtx) {
 		ctx.SetBody(bytes)
 		return
 	}
-	rows, err := a.shortsDB.Query(dbctx, "SELECT s.id::text,COALESCE(NULLIF(u.nickname,''),u.username),s.caption,s.audience,s.owner_id=$1"+visible+" ORDER BY s.created_at DESC,s.id LIMIT 100", user, owners, id)
+	rows, err := a.shortsDB.Query(dbctx, "SELECT s.id::text,COALESCE(NULLIF(u.nickname,''),u.username),s.caption,s.audience,s.owner_id=$1"+visible+" ORDER BY s.created_at DESC,s.id LIMIT 100", user, owners, id, public)
 	if err != nil {
 		shortFailure(ctx, 503)
 		return
