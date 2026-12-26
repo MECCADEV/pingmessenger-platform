@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -66,6 +67,69 @@ func TestMyMenusAccountIsolation(t *testing.T) {
 		}
 		return string(req.Response.Body())
 	}
+	t.Run("nearby visibility", func(t *testing.T) {
+		blocker := &shortFriends{}
+		api.openIM = blocker
+		for i, id := range ids {
+			_, err := pool.Exec(ctx, "UPDATE users SET nickname=$1 WHERE id=$2", []string{"First", "Second"}[i], id)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		call(api.setNearby, 0, `{"row":90000,"column":180000}`, "", 422)
+		call(api.setNearby, 0, `{"row":90000,"column":180000,"precisionM":100}`, "", 200)
+		if strings.Contains(call(api.nearbyPeople, 0, "", "", 200), "Second") {
+			t.Fatal("hidden user")
+		}
+		call(api.setNearby, 1, `{"row":90000,"column":180001,"precisionM":100}`, "", 200)
+		res := call(api.nearbyPeople, 0, "", "", 200)
+		if !strings.Contains(res, "Second") || strings.Contains(res, "First") || strings.Contains(res, ids[1]) || strings.Contains(res, "180001") {
+			t.Fatal("visibility or privacy")
+		}
+		blocker.blocked = true
+		if strings.Contains(call(api.nearbyPeople, 0, "", "", 200), "Second") {
+			t.Fatal("blocked user")
+		}
+		blocker.blocked = false
+		call(api.setNearby, 1, `{"row":90090,"column":180000,"precisionM":100}`, "", 200)
+		if strings.Contains(call(api.nearbyPeople, 0, "", "", 200), "Second") {
+			t.Fatal("outside radius")
+		}
+		call(api.setNearby, 1, `{"row":90089,"column":180000,"precisionM":100}`, "", 200)
+		if !strings.Contains(call(api.nearbyPeople, 0, "", "", 200), "Second") {
+			t.Fatal("inside radius")
+		}
+		_, err := pool.Exec(ctx, "UPDATE nearby_visibility SET expires_at=now() WHERE user_id=$1", ids[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(call(api.nearbyPeople, 0, "", "", 200), "Second") {
+			t.Fatal("expired user")
+		}
+		lease := call(api.setNearby, 1, `{"row":90000,"column":180000,"precisionM":1000}`, "", 200)
+		var payload map[string]string
+		if err = json.Unmarshal([]byte(lease), &payload); err != nil {
+			t.Fatal(err)
+		}
+		renew := func(method string, want int) {
+			req := &fasthttp.RequestCtx{}
+			req.Request.Header.SetMethod(method)
+			req.Request.Header.Set("X-Nearby-Renewal", payload["renewalToken"])
+			req.Request.Header.SetContentType("application/json")
+			req.Request.SetBodyString(`{"row":90001,"column":180000,"precisionM":100}`)
+			api.renewNearby(req)
+			if req.Response.StatusCode() != want {
+				t.Fatalf("renew: %d", req.Response.StatusCode())
+			}
+		}
+		renew("POST", 200)
+		renew("DELETE", 200)
+		renew("POST", 401)
+		call(api.stopNearby, 1, "", "", 200)
+		if strings.Contains(call(api.nearbyPeople, 0, "", "", 200), "Second") {
+			t.Fatal("revoked user")
+		}
+	})
 	id, err := calls.NewRepository(pool).CreateCommunity(ctx, ids[0], "My room")
 	if err != nil {
 		t.Fatal(err)

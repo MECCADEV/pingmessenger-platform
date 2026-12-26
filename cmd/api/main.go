@@ -110,6 +110,7 @@ func main() {
 	go api.RunPaymentExpiry(context.Background())
 	go api.RunDocumentCleanup(context.Background())
 	go api.RunCallPushDelivery(context.Background())
+	go api.RunNearbyCleanup(context.Background())
 	// Leave room for multipart headers while allowing the story/profile handlers
 	// to enforce their own 10 MiB and 5 MiB media limits with a 413 response.
 	server := &fasthttp.Server{Handler: api.Router(), Name: "pingmessenger-api", MaxRequestBodySize: int(cfg.DocumentMaxBytes + 1<<20)}

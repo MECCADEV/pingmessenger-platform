@@ -985,6 +985,11 @@ func newDocument() (*DocumentModel, error) {
 	register[channelPostLikeInput, channelPostLikeOutput](api, unlikeChannelPost)
 	register[struct{}, myCommunityListOutput](api, operation(http.MethodGet, "/v1/communities", "listMyCommunities", "Communities", "List the authenticated user's memberships.", 200, bearer))
 	register[communityDetailInput, myCommunityOutput](api, operation(http.MethodGet, "/v1/communities/{communityID}", "getMyCommunity", "Communities", "Retrieve a community only for a current member.", 200, bearer))
+	register[nearbyInput, nearbyLeaseOutput](api, operation(http.MethodPost, "/v1/nearby/visibility", "enableNearby", "Nearby", "Share a coarse area for up to five minutes.", 200, bearer))
+	register[struct{}, nearbyStopOutput](api, operation(http.MethodDelete, "/v1/nearby/visibility", "stopNearby", "Nearby", "Withdraw this device session's area.", 200, bearer))
+	register[nearbyRenewInput, nearbyRenewOutput](api, operation(http.MethodPost, "/v1/nearby/renew", "renewNearby", "Nearby", "Update a live area using the device renewal grant.", 200, public))
+	register[nearbyRenewStop, nearbyRenewOutput](api, operation(http.MethodDelete, "/v1/nearby/renew", "withdrawNearbyGrant", "Nearby", "Withdraw a live area using the device renewal grant.", 200, public))
+	register[struct{}, nearbyListOutput](api, operation(http.MethodGet, "/v1/nearby/people", "listNearby", "Nearby", "Show opted-in people within 10 km without coordinates or identifiers.", 200, bearer))
 	register[struct{}, myPingListOutput](api, operation(http.MethodGet, "/v1/pings/mine", "listMyPings", "Pings", "List the authenticated user's unexpired pings.", 200, bearer))
 	register[myPingCreateInput, myPingOutput](api, operation(http.MethodPost, "/v1/pings", "createMyPing", "Pings", "Store a time-limited ping for its owner.", 201, bearer))
 	register[communityCreateInput, communityOutput](api, operation(http.MethodPost, "/v1/communities", "createCallCommunity", "Communities", "Create the server-authoritative community record used for call membership and moderator policy.", 201, bearer))
@@ -1324,6 +1329,45 @@ type myCommunityListOutput struct {
 		Communities []myCommunity `json:"communities"`
 	}
 }
+type nearbyInput struct{ Body nearbyInputBody }
+type nearbyInputBody struct {
+	Row       int `json:"row" minimum:"0" maximum:"179999"`
+	Column    int `json:"column" minimum:"0" maximum:"359999"`
+	Precision int `json:"precisionM" enum:"100,1000,2000"`
+}
+type nearbyRenewOutput struct {
+	Body struct {
+		OK bool `json:"ok"`
+	}
+}
+type nearbyRenewStop struct {
+	Key string `header:"X-Nearby-Renewal" required:"true"`
+}
+type nearbyRenewInput struct {
+	Key  string `header:"X-Nearby-Renewal" required:"true"`
+	Body nearbyInputBody
+}
+type nearbyLeaseOutput struct {
+	Body struct {
+		ExpiresAt    string `json:"expiresAt" format:"date-time"`
+		RenewalToken string `json:"renewalToken"`
+	}
+}
+type nearbyStopOutput struct {
+	Body struct {
+		Removed bool `json:"removed"`
+	}
+}
+type nearbyListOutput struct {
+	Body struct {
+		Items []struct {
+			Name      string `json:"displayName"`
+			Distance  int    `json:"approxDistanceM"`
+			Precision int    `json:"precisionM"`
+		} `json:"items"`
+	}
+}
+
 type myPingCreateInput struct {
 	Body struct {
 		Title       string `json:"title" minLength:"1" maxLength:"40"`
