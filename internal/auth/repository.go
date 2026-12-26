@@ -404,12 +404,6 @@ func (r *UserRepository) CompletePasswordReset(ctx context.Context, tokenHash, p
 		WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`, tokenHash).Scan(&userID); err != nil {
 		return "", nil, err
 	}
-	var openIMUserID string
-	var platforms []string
-	if err = tx.QueryRow(ctx, `SELECT COALESCE(u.openim_user_id,''),COALESCE(array_agg(DISTINCT s.platform_id) FILTER (WHERE s.revoked_at IS NULL),ARRAY[]::text[])
-		FROM users u LEFT JOIN device_sessions s ON s.user_id=u.id WHERE u.id=$1 GROUP BY u.id`, userID).Scan(&openIMUserID, &platforms); err != nil {
-		return "", nil, err
-	}
 	result, err := tx.Exec(ctx, `UPDATE password_reset_tokens SET consumed_at=now() WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>now()`, tokenHash)
 	if err != nil || result.RowsAffected() != 1 {
 		if err != nil {
@@ -417,7 +411,25 @@ func (r *UserRepository) CompletePasswordReset(ctx context.Context, tokenHash, p
 		}
 		return "", nil, fmt.Errorf("password reset token unavailable")
 	}
-	result, err = tx.Exec(ctx, `UPDATE users SET password_hash=$2,updated_at=now() WHERE id=$1 AND status='active' AND deleted_at IS NULL`, userID, passwordHash)
+	openIMUserID, platforms, err := resetAccountPassword(ctx, tx, userID, passwordHash)
+	if err != nil {
+		return "", nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return "", nil, err
+	}
+	return openIMUserID, platforms, nil
+}
+
+func resetAccountPassword(ctx context.Context, tx pgx.Tx, userID, passwordHash string) (string, []string, error) {
+	var err error
+	var openIMUserID string
+	var platforms []string
+	if err = tx.QueryRow(ctx, `SELECT COALESCE(u.openim_user_id,''),COALESCE(array_agg(DISTINCT s.platform_id) FILTER (WHERE s.revoked_at IS NULL),ARRAY[]::text[])
+		FROM users u LEFT JOIN device_sessions s ON s.user_id=u.id WHERE u.id=$1 GROUP BY u.id`, userID).Scan(&openIMUserID, &platforms); err != nil {
+		return "", nil, err
+	}
+	result, err := tx.Exec(ctx, `UPDATE users SET password_hash=$2,updated_at=now() WHERE id=$1 AND status='active' AND deleted_at IS NULL`, userID, passwordHash)
 	if err != nil || result.RowsAffected() != 1 {
 		if err != nil {
 			return "", nil, err
@@ -425,6 +437,8 @@ func (r *UserRepository) CompletePasswordReset(ctx context.Context, tokenHash, p
 		return "", nil, fmt.Errorf("account unavailable")
 	}
 	for _, statement := range []string{
+		`DELETE FROM account_recovery_keys WHERE user_id=$1`,
+		`UPDATE password_reset_tokens SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL`,
 		`UPDATE device_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE user_id=$1`,
 		`UPDATE openim_device_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE session_id IN (SELECT id FROM device_sessions WHERE user_id=$1)`,
 		`UPDATE device_keys SET revoked_at=COALESCE(revoked_at,now()) WHERE session_id IN (SELECT id FROM device_sessions WHERE user_id=$1)`,
@@ -433,9 +447,6 @@ func (r *UserRepository) CompletePasswordReset(ctx context.Context, tokenHash, p
 		if _, err = tx.Exec(ctx, statement, userID); err != nil {
 			return "", nil, err
 		}
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return "", nil, err
 	}
 	return openIMUserID, platforms, nil
 }
@@ -471,6 +482,9 @@ func (r *UserRepository) changePassword(ctx context.Context, userID, currentSess
 		return err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE device_sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL AND ($2='' OR id<>$2::uuid)`, userID, currentSessionID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM account_recovery_keys WHERE user_id=$1`, userID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

@@ -46,6 +46,8 @@ type passwordChangeVerifyRequest struct {
 func (a *API) registerPasswordRoutes(r interface {
 	POST(string, fasthttp.RequestHandler)
 }) {
+	r.POST("/v1/auth/account-recovery-key/issue", a.issueAccountRecoveryKey)
+	r.POST("/v1/auth/account-recovery-key/reset", a.resetWithAccountRecoveryKey)
 	r.POST("/v1/auth/password/recovery/options", a.passwordRecoveryOptions)
 	r.POST("/v1/auth/password/recovery/start", a.passwordRecoveryStart)
 	r.POST("/v1/auth/password/recovery/verify", a.passwordRecoveryVerify)
@@ -195,6 +197,16 @@ func (a *API) passwordRecoveryComplete(ctx *fasthttp.RequestCtx) {
 		writeJSON(ctx, http.StatusUnauthorized, map[string]string{"error": "invalid or expired reset token"})
 		return
 	}
+	openIMRevoked := a.revokeRecoverySessions(openIMUserID, platforms)
+	status := http.StatusOK
+	message := "password changed; all sessions revoked"
+	if !openIMRevoked {
+		message = "password changed; some OpenIM sessions could not be revoked"
+	}
+	writeJSON(ctx, status, map[string]any{"status": message, "openim_sessions_revoked": openIMRevoked})
+}
+
+func (a *API) revokeRecoverySessions(openIMUserID string, platforms []string) bool {
 	openIMRevoked := true
 	if openIMUserID != "" {
 		for _, platform := range platforms {
@@ -204,12 +216,7 @@ func (a *API) passwordRecoveryComplete(ctx *fasthttp.RequestCtx) {
 			}
 		}
 	}
-	status := http.StatusOK
-	message := "password changed; all sessions revoked"
-	if !openIMRevoked {
-		message = "password changed; some OpenIM sessions could not be revoked"
-	}
-	writeJSON(ctx, status, map[string]any{"status": message, "openim_sessions_revoked": openIMRevoked})
+	return openIMRevoked
 }
 
 func (a *API) passwordChange(ctx *fasthttp.RequestCtx) {

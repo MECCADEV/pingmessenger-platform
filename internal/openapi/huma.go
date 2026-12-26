@@ -121,6 +121,30 @@ type refreshBody struct {
 type refreshInput struct{ Body refreshBody }
 type refreshOutput struct{ Body tokenResponse }
 
+type issueRecoveryKeyInput struct {
+	Body struct {
+		CurrentPassword string `json:"current_password" minLength:"1" maxLength:"256"`
+	}
+}
+type issueRecoveryKeyOutput struct {
+	Body struct {
+		RecoveryKey string `json:"recovery_key" minLength:"39" maxLength:"39"`
+	}
+}
+type resetRecoveryKeyInput struct {
+	Body struct {
+		RecoveryKey string `json:"recovery_key" minLength:"39" maxLength:"39"`
+		NewPassword string `json:"new_password" minLength:"6" maxLength:"256"`
+	}
+}
+type resetRecoveryKeyOutput struct {
+	Body struct {
+		Status                string `json:"status"`
+		PingID                string `json:"ping_id" pattern:"^[0-9]{12}$"`
+		OpenIMSessionsRevoked bool   `json:"openim_sessions_revoked"`
+	}
+}
+
 type passwordRecoveryOptionsInput struct {
 	Body struct {
 		PingID string `json:"ping_id" pattern:"^[0-9]{12}$"`
@@ -857,6 +881,8 @@ func newDocument() (*DocumentModel, error) {
 	register[loginStartInput, loginStartOutput](api, operation(http.MethodPost, "/v1/auth/login/start", "startLogin", "Auth", "Start passwordless email login.", 202, public))
 	register[loginVerifyInput, loginVerifyOutput](api, operation(http.MethodPost, "/v1/auth/login/verify", "verifyLogin", "Auth", "Verify a passwordless login code and create a session.", 200, public))
 	register[refreshInput, refreshOutput](api, operation(http.MethodPost, "/v1/auth/refresh", "refreshSession", "Auth", "Rotate a refresh token. A successful rotation atomically replaces and invalidates the presented refresh token. This operation has no idempotency key, replay grace, or concurrent-refresh guarantee. Clients must serialize refresh attempts and durably persist the returned replacement credentials before treating rotation as committed; replaying the old token after a lost response is not guaranteed to recover the replacement credentials.", 200, public))
+	register[issueRecoveryKeyInput, issueRecoveryKeyOutput](api, operation(http.MethodPost, "/v1/auth/account-recovery-key/issue", "issueAccountRecoveryKey", "Auth", "Reauthenticate with the current password and replace the account recovery key.", 200, bearer))
+	register[resetRecoveryKeyInput, resetRecoveryKeyOutput](api, operation(http.MethodPost, "/v1/auth/account-recovery-key/reset", "resetWithAccountRecoveryKey", "Auth", "Consume the recovery key, rotate the password, revoke sessions and return the associated PingID. Login still requires normal authentication.", 200, public))
 	register[passwordRecoveryOptionsInput, passwordRecoveryOptionsOutput](api, operation(http.MethodPost, "/v1/auth/password/recovery/options", "getPasswordRecoveryOptions", "Auth", "Return verified recovery email and phone options for a PingID, masked for display; absent contacts are null.", 200, public))
 	register[passwordRecoveryStartInput, passwordRecoveryStartOutput](api, operation(http.MethodPost, "/v1/auth/password/recovery/start", "startPasswordRecovery", "Auth", "Send a one-time code to the selected verified email or phone for the supplied PingID.", 202, public))
 	register[passwordRecoveryVerifyInput, passwordRecoveryVerifyOutput](api, operation(http.MethodPost, "/v1/auth/password/recovery/verify", "verifyPasswordRecovery", "Auth", "Verify a one-time recovery code and issue a short-lived single-use reset token.", 200, public))
